@@ -1,62 +1,67 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { animate, LayoutGroup, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
-import { normalizeAmount } from '../../ui/amountInput.js';
+import { getCategoriesByType, getCategory } from '../../ui/categories.js';
+import {
+  loadLastUsedPaymentMethod,
+  TransactionAmountPayment,
+  TransactionCategoryChips,
+  TransactionNoteInput,
+  TransactionTypeToggle,
+} from '../../components/transactions/TransactionFields.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
+import {
+  markTransactionUpdated,
+  restoreCachedTransactions,
+  Transactions,
+  updateCachedTransaction,
+} from '../Transactions/Transactions.jsx';
+import { invalidateAnalytics, prefetchAnalytics } from '../Analytics/Analytics.jsx';
+import { applyOptimisticHomeOverviewUpdate, refreshHomeOverview } from '../../hooks/useDashboard.js';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
-import { refreshHomeOverview } from '../../hooks/useDashboard.js';
 import './Add.css';
 
-let cachedCategories = [];
-
-const pillSpring = { type: 'spring', stiffness: 420, damping: 32 };
-
-function PillFill({ className }) {
-  const reduceMotion = useReducedMotion();
-  return (
-    <motion.span className={className}
-      initial={reduceMotion ? { opacity: 0 } : { scaleX: 1, scaleY: 1 }}
-      animate={reduceMotion ? { opacity: 1 } : { scaleX: [1, 1.18, 0.94, 1], scaleY: [1, 0.86, 1.04, 1] }}
-      transition={{ duration: reduceMotion ? 0.15 : 0.35, ease: 'easeOut' }} />
-  );
-}
-
-export function buildTransactionPayload({ type, amount, categoryId, note }, categories) {
-  const category = categories.find((item) => item.id === categoryId);
+export function buildTransactionPayload({ type, amount, categoryId, note, paymentMethod = 'upi' }) {
+  const category = getCategory(categoryId, type);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return {
     type,
     amount: Math.round(Number(amount) * 100),
     categoryId,
-    description: note.trim() || category?.name || '',
-    paymentMethod: 'UPI',
+    description: note.trim() || category.label,
+    paymentMethod,
     date: today.toISOString(),
     clientId: crypto.randomUUID(),
   };
 }
 
-export function Add({ preview = false }) {
+export function Add({ preview = false, previewTransaction = null }) {
   const navigate = useNavigate();
-  const chipGroupId = useId();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const editId = searchParams.get('edit');
+  const originPath = location.state?.from === '/transactions'
+    ? '/transactions' : location.state?.from === '/' ? '/' : editId ? '/transactions' : '/';
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
   const amountInputRef = useRef(null);
-  const [categoryId, setCategoryId] = useState(() =>
-    (cachedCategories.find((item) => item.type === 'expense' && item.name.trim().toLowerCase() === 'food') ||
-      cachedCategories.find((item) => item.type === 'expense'))?.id || '',
-  );
+  const isEditHistoryEntryRef = useRef(false);
+  const returnFromEditRef = useRef(false);
+  const paymentMenuOpenRef = useRef(false);
+  const editHistoryStateRef = useRef(null);
+  const editHistoryUrlRef = useRef('');
+  const playTransitionRef = useRef(null);
+  const returnToOriginRef = useRef(null);
+  const [categoryId, setCategoryId] = useState('food');
   const [note, setNote] = useState('');
-  const [categories, setCategories] = useState(cachedCategories);
-  const [categoryError, setCategoryError] = useState('');
-  const [addingCategory, setAddingCategory] = useState(false);
-  const [categoryName, setCategoryName] = useState('');
-  const [createError, setCreateError] = useState('');
-  const [creatingCategory, setCreatingCategory] = useState(false);
-  const creatingCategoryRef = useRef(false);
-  const chipAxisRef = useRef(null);
+  const [paymentMethod, setPaymentMethod] = useState(loadLastUsedPaymentMethod);
+  const [paymentMenuOpen, setPaymentMenuOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState(null);
+  const [editForm, setEditForm] = useState(null);
+  const [editLoadError, setEditLoadError] = useState(null);
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -81,129 +86,202 @@ export function Add({ preview = false }) {
     return `inset(${rect.top * remaining}px ${rect.right * remaining}px ${rect.bottom * remaining}px ${rect.left * remaining}px round ${rect.radius * remaining}px)`;
   });
 
+  const editMode = Boolean(
+    editId && editingTransaction?.id === editId && editForm?.id === editId,
+  );
+  const editLoadErrorMessage = editLoadError?.id === editId ? editLoadError.message : '';
+  const editLoading = Boolean(
+    editId && (!editForm || editForm.id !== editId) && !editLoadErrorMessage,
+  );
+  const previewMode = preview && Boolean(previewTransaction);
+  const isInitialTransaction = (editMode || previewMode) &&
+    (editMode ? editingTransaction : previewTransaction).isInitial === true;
+  const formType = editMode ? editForm.type : previewMode ? previewTransaction.type : type;
+  const formAmount = editMode ? editForm.amount : previewMode
+    ? String(previewTransaction.amount / 100) : amount;
+  const formCategoryId = editMode ? editForm.categoryId
+    : previewMode ? previewTransaction.categoryId : categoryId;
+  const formNote = editMode ? editForm.note
+    : previewMode ? previewTransaction.description || '' : note;
+  const formPaymentMethod = editMode ? editForm.paymentMethod
+    : previewMode ? previewTransaction.paymentMethod || '' : paymentMethod;
+  const amountRupees = Number(formAmount);
+  const amountPaise = Math.round(amountRupees * 100);
+  const validAmount = Number.isFinite(amountRupees) && amountRupees > 0 &&
+    Number.isSafeInteger(amountPaise) && Math.abs(amountRupees * 100 - amountPaise) < 1e-6;
+  const editChanged = editMode && (
+    amountPaise !== editingTransaction.amount ||
+    (!isInitialTransaction && (
+      formType !== editingTransaction.type ||
+      formCategoryId !== editingTransaction.categoryId ||
+      formNote !== (editingTransaction.description || '') ||
+      formPaymentMethod !== (editingTransaction.paymentMethod || '')
+    ))
+  );
 
   useEffect(() => {
     let active = true;
+    if (!editId) return undefined;
+
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-    fetch(`${baseUrl}/categories`, { credentials: 'include' })
+    fetch(`${baseUrl}/transactions/${encodeURIComponent(editId)}`, { credentials: 'include' })
       .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data?.message || 'Could not load categories');
-        if (active) {
-          const loaded = data?.data?.categories || [];
-          cachedCategories = loaded;
-          setCategories(loaded);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(result?.message || 'Could not load this transaction.');
+        const transaction = result?.data?.transaction;
+        if (!transaction || transaction.id !== editId) {
+          throw new Error('This transaction is no longer available.');
         }
+        return transaction;
       })
-      .catch(() => {
-        if (active) setCategoryError('Could not load categories');
+      .then((transaction) => {
+        if (!active) return;
+        setEditingTransaction(transaction);
+        setEditForm({
+          id: transaction.id,
+          type: transaction.type,
+          amount: String(transaction.amount / 100),
+          categoryId: transaction.categoryId,
+          paymentMethod: transaction.paymentMethod || '',
+          note: transaction.description || '',
+        });
+      })
+      .catch((error) => {
+        if (!active) return;
+        setEditingTransaction(null);
+        setEditForm(null);
+        setEditLoadError({
+          id: editId,
+          message: error instanceof Error
+            ? error.message : 'Could not load this transaction. Add a new entry instead.',
+        });
+        setSearchParams((current) => {
+          const next = new URLSearchParams(current);
+          next.delete('edit');
+          return next;
+        }, { replace: true, state: location.state });
       });
+
     return () => { active = false; };
-  }, [preview]);
+  }, [editId, location.state, setSearchParams]);
 
-  const expenseChips = [
-        { name: 'Food', backendNames: ['food'] },
-        { name: 'Travel', backendNames: ['travel', 'transportation'] },
-        { name: 'Bills', backendNames: ['bills'] },
-        { name: 'Shopping', backendNames: ['shopping'] },
-        { name: 'Other', backendNames: ['other', 'others'] },
-      ].map(({ name, backendNames }) => {
-        const category = backendNames.map((backendName) => categories.find((item) =>
-          item.type === type && item.name.trim().toLowerCase() === backendName,
-        )).find(Boolean);
-        return { name, id: category?.id };
-      });
-  const chips = type === 'expense'
-    ? [...expenseChips, ...categories.filter((item) => item.type === type &&
-        !expenseChips.some((chip) => chip.id === item.id)).map(({ name, id }) => ({ name, id }))]
-    : categories.filter((item) => item.type === type).map(({ name, id }) => ({ name, id }));
-
-  useEffect(() => {
-    const row = categoryRef.current;
-    if (row) row.scrollLeft = row.scrollWidth / 3;
-  }, [type, categories]);
-
-  async function createCategory() {
-    if (creatingCategoryRef.current || !categoryName.trim()) return;
-    creatingCategoryRef.current = true;
-    setCreatingCategory(true);
-    setCreateError('');
-    try {
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-      const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
-      const response = await fetch(`${baseUrl}/categories`, {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrfToken) },
-        body: JSON.stringify({ name: categoryName.trim(), type, icon: 'circle-ellipsis', color: '#64748B' }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.message || 'Could not add category');
-      const category = data.data.category;
-      setCategories((current) => {
-        cachedCategories = [...current, category];
-        return cachedCategories;
-      });
-      setCategoryId(category.id);
-      setErrors((current) => ({ ...current, category: '' }));
-      setAddingCategory(false);
-      setCategoryName('');
-    } catch (error) {
-      setCreateError(error.message || 'Could not add category');
-    } finally {
-      creatingCategoryRef.current = false;
-      setCreatingCategory(false);
-    }
+  function setFormAmount(next) {
+    if (editMode) setEditForm((current) => ({ ...current, amount: next }));
+    else setAmount(next);
   }
 
-
-  useEffect(() => {
-    setCategoryId((current) => {
-      if (categories.some((item) => item.id === current && item.type === type)) return current;
-      const available = categories.filter((item) => item.type === type);
-      return (type === 'expense'
-        ? available.find((item) => item.name.trim().toLowerCase() === 'food') || available[0]
-        : available[0])?.id || '';
-    });
-  }, [categories, type]);
+  function setFormPaymentMethod(next) {
+    if (editMode) setEditForm((current) => ({ ...current, paymentMethod: next }));
+    else setPaymentMethod(next);
+  }
 
   function changeType(next) {
-    if (next === type || isSavingRef.current || creatingCategoryRef.current) return;
-    setAddingCategory(false);
+    if (next === formType || isSavingRef.current || isInitialTransaction) return;
     vibrate(8);
     setErrors((current) => ({ ...current, category: '' }));
-    setType(next);
-    setCategoryId(categories.find((item) => item.type === next)?.id || '');
-  }
-
-  function changeAmount(event) {
-    const next = normalizeAmount(event.target.value, amount);
-    if (next !== amount) {
-      setAmount(next);
-      setErrors((current) => ({ ...current, amount: '' }));
+    if (editMode) {
+      setEditForm((current) => ({
+        ...current,
+        type: next,
+        categoryId: getCategoriesByType(next).some((item) => item.id === current.categoryId)
+          ? current.categoryId : next === 'expense' ? 'other' : 'other_income',
+      }));
+    } else {
+      setType(next);
+      setCategoryId(getCategoriesByType(next)[0]?.id || '');
     }
   }
 
-  const [whole, decimal] = amount.split('.');
-  const displayedAmount = Number(whole || 0).toLocaleString('en-IN') +
-    (decimal !== undefined ? `.${decimal}` : '');
-  const { gestureProps, contentStyle, overlay, isAnimatingRef, movedRef } = useSwipeUp(
-    swipeRoutes['/add'], preview ? {} : { '/': <Home preview /> },
+  const updateFormCategory = (nextCategoryId) => {
+    if (editMode) setEditForm((current) => ({ ...current, categoryId: nextCategoryId }));
+    else setCategoryId(nextCategoryId);
+  };
+
+  const updateFormNote = (nextNote) => {
+    if (editMode) setEditForm((current) => ({ ...current, note: nextNote }));
+    else setNote(nextNote);
+  };
+
+  function returnToEditOrigin() {
+    if (returnFromEditRef.current) return;
+    returnFromEditRef.current = true;
+    const historyIndex = window.history.state?.idx;
+    if (location.state?.from === originPath && Number.isInteger(historyIndex) && historyIndex > 0) {
+      window.history.go(-2);
+    } else {
+      navigate(originPath, { replace: true });
+    }
+  }
+
+  const swipeRoutesForPage = editMode
+    ? { up: originPath, down: originPath }
+    : swipeRoutes['/add'];
+  const swipePreviews = preview ? {} : editMode
+    ? { [originPath]: originPath === '/transactions' ? <Transactions preview /> : <Home preview /> }
+    : { '/': <Home preview /> };
+
+  const { gestureProps, contentStyle, overlay, isAnimatingRef, movedRef, playTransition } = useSwipeUp(
+    swipeRoutesForPage,
+    swipePreviews,
     {
-      blockSelector: 'input, textarea, .add-save',
+      blockSelector: 'input, textarea, .add-save, .add-payment-control, .add-payment-menu',
+      canSwipeUp: () => !paymentMenuOpen,
       onCommit: () => {
         if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
       },
+      onNavigate: editMode
+        ? () => returnToOriginRef.current?.()
+        : undefined,
     },
   );
 
+  useEffect(() => {
+    playTransitionRef.current = playTransition;
+  }, [playTransition]);
+
+  useEffect(() => {
+    returnToOriginRef.current = returnToEditOrigin;
+  });
+
+  useEffect(() => {
+    if (!editMode || preview) return undefined;
+    if (!isEditHistoryEntryRef.current) {
+      editHistoryStateRef.current = {
+        ...(window.history.state || {}),
+        addEditGuard: true,
+      };
+      editHistoryUrlRef.current = window.location.href;
+      window.history.pushState(editHistoryStateRef.current, '', editHistoryUrlRef.current);
+      isEditHistoryEntryRef.current = true;
+    }
+
+    const handlePopState = (event) => {
+      if (returnFromEditRef.current || event.state?.addEditGuard || paymentMenuOpenRef.current) return;
+      event.stopImmediatePropagation();
+      window.history.pushState(editHistoryStateRef.current, '', editHistoryUrlRef.current);
+      playTransitionRef.current?.(originPath, {
+        direction: 'up',
+        onComplete: () => returnToOriginRef.current?.(),
+      });
+    };
+
+    window.addEventListener('popstate', handlePopState, true);
+    return () => window.removeEventListener('popstate', handlePopState, true);
+  }, [editMode, originPath, preview]);
+
   async function save() {
-    if (preview || isSavingRef.current || creatingCategoryRef.current) return;
+    if (preview || isSavingRef.current || editLoading) return;
     const nextErrors = {};
-    if (!(Number(amount) > 0)) nextErrors.amount = 'Enter an amount greater than 0';
-    if (!categories.some((item) => item.id === categoryId && item.type === type)) {
+    if (!validAmount) nextErrors.amount = 'Enter an amount greater than 0';
+    if (!isInitialTransaction && !getCategoriesByType(formType)
+      .some((item) => item.id === formCategoryId)) {
       nextErrors.category = 'Select a category';
     }
-    if (note.length > 100) nextErrors.note = 'Keep the note within 100 characters';
+    if (!isInitialTransaction && editMode &&
+      formNote !== (editingTransaction.description || '') && formNote.length > 100) {
+      nextErrors.note = 'Keep the note within 100 characters';
+    }
+    if (!editMode && formNote.length > 100) nextErrors.note = 'Keep the note within 100 characters';
     setErrors(nextErrors);
     setSaveError('');
     if (Object.keys(nextErrors).length) {
@@ -215,30 +293,88 @@ export function Add({ preview = false }) {
       }
       return;
     }
-    isSavingRef.current = true;
-    isAnimatingRef.current = true;
-    setSaving(true);
-    try {
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-      const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
-      const response = await fetch(`${baseUrl}/transactions`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrfToken) },
-        body: JSON.stringify(buildTransactionPayload({ type, amount, categoryId, note }, categories)),
-      });
-      if (!response.ok) throw new Error('Save failed');
-    } catch {
-      isSavingRef.current = false;
-      isAnimatingRef.current = false;
-      setSaving(false);
-      setSaveError("Couldn't save. Try again.");
-      return;
-    }
-    try {
-      await refreshHomeOverview();
-    } catch {
-      // Use the last overview if revalidation fails after a successful save.
+
+    if (editMode) {
+      if (!editChanged) return;
+      const updates = { amount: amountPaise };
+      if (!isInitialTransaction) {
+        if (formType !== editingTransaction.type) updates.type = formType;
+        if (formCategoryId !== editingTransaction.categoryId) updates.categoryId = formCategoryId;
+        if (formNote !== (editingTransaction.description || '')) {
+          updates.description = formNote.trim() || getCategory(formCategoryId, formType).label;
+        }
+        if (formPaymentMethod !== (editingTransaction.paymentMethod || '') && formPaymentMethod) {
+          updates.paymentMethod = formPaymentMethod;
+        }
+      }
+
+      const optimisticTransaction = { ...editingTransaction, ...updates };
+      const cacheSnapshot = updateCachedTransaction(optimisticTransaction);
+      const rollbackDashboard = applyOptimisticHomeOverviewUpdate(editingTransaction, optimisticTransaction);
+      isSavingRef.current = true;
+      isAnimatingRef.current = true;
+      setSaving(true);
+      try {
+        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+        const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
+        const response = await fetch(`${baseUrl}/transactions/${encodeURIComponent(editingTransaction.id)}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': decodeURIComponent(csrfToken),
+          },
+          body: JSON.stringify(updates),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(result?.message || 'Could not save this transaction.');
+        const updatedTransaction = result?.data?.transaction;
+        if (!updatedTransaction) throw new Error('The server did not return the updated transaction.');
+
+        updateCachedTransaction(updatedTransaction);
+        markTransactionUpdated(updatedTransaction.id);
+        invalidateAnalytics();
+        Promise.allSettled([refreshHomeOverview(), prefetchAnalytics()]).then((results) => {
+          if (results.some((item) => item.status === 'rejected')) {
+            setSaveError('Saved, but some totals could not refresh. Reload to verify.');
+          }
+        });
+      } catch (error) {
+        restoreCachedTransactions(cacheSnapshot);
+        rollbackDashboard();
+        isSavingRef.current = false;
+        isAnimatingRef.current = false;
+        setSaving(false);
+        setSaveError(error instanceof Error ? error.message : 'Could not save this transaction.');
+        return;
+      }
+    } else {
+      isSavingRef.current = true;
+      isAnimatingRef.current = true;
+      setSaving(true);
+      try {
+        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+        const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
+        const response = await fetch(`${baseUrl}/transactions`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrfToken) },
+          body: JSON.stringify(buildTransactionPayload({
+            type: formType,
+            amount: formAmount,
+            categoryId: formCategoryId,
+            note: formNote,
+            paymentMethod: formPaymentMethod,
+          })),
+        });
+        if (!response.ok) throw new Error('Save failed');
+      } catch {
+        isSavingRef.current = false;
+        isAnimatingRef.current = false;
+        setSaving(false);
+        setSaveError("Couldn't save. Try again.");
+        return;
+      }
     }
     document.activeElement?.blur();
     const rect = saveButtonRef.current.getBoundingClientRect();
@@ -263,11 +399,12 @@ export function Add({ preview = false }) {
       ease: [0.22, 1, 0.36, 1],
       onComplete: () => {
         vibrate(18);
-        navigate('/');
+        if (editMode) returnToOriginRef.current?.();
+        else navigate('/');
       },
     });
     return () => animation.stop();
-  }, [revealing, reduceMotion, reveal, navigate]);
+  }, [revealing, reduceMotion, reveal, navigate, editMode]);
 
   return (
     <motion.main
@@ -282,123 +419,95 @@ export function Add({ preview = false }) {
       }}
     >
       <motion.div className="add-save-content" style={{ opacity: saveOpacity }}>
-      <motion.div className="add-content" style={contentStyle}>
-        <div className="add-toggle" role="group" aria-label="Transaction type">
-          <motion.div className="add-toggle-track"
-            animate={{ x: type === 'income' ? '100%' : '0%' }}
-            transition={reduceMotion ? { duration: 0 } : pillSpring}>
-            <PillFill key={type} className="add-toggle-pill" />
-          </motion.div>
-          {['Expense', 'Income'].map((option) => (
-            <button
-              className={type === option.toLowerCase() ? 'selected' : ''}
-              key={option}
-              onClick={() => changeType(option.toLowerCase())}
-              type="button"
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-        <div ref={amountRef} className="add-amount" style={{ fontSize: displayedAmount.length > 10 ? 32 : displayedAmount.length > 7 ? 40 : 56 }}>
-          <span aria-hidden="true">₹{displayedAmount}</span><span className="add-cursor" />
-          <input
-            ref={amountInputRef}
-            className="add-amount-input"
-            type="text"
-            inputMode="decimal"
-            aria-label="Amount in rupees"
-            autoComplete="off"
-            value={amount}
-            onChange={changeAmount}
-            disabled={preview || saving}
+        <motion.div className="add-content" style={contentStyle}>
+          {editMode && (
+            <p className="add-editing-label">
+              {isInitialTransaction ? 'Editing opening balance' : 'Editing'}
+            </p>
+          )}
+          {editId && editLoading && <p className="add-editing-label">Loading transaction…</p>}
+          {editLoadErrorMessage && (
+            <p className="add-editing-error" role="alert">{editLoadErrorMessage}</p>
+          )}
+          <TransactionTypeToggle
+            value={formType}
+            onChange={changeType}
+            disabled={preview || saving || editLoading || isInitialTransaction}
           />
-        </div>
-        {errors.amount && <p className="add-field-error">{errors.amount}</p>}
-        <LayoutGroup id={chipGroupId}>
-          <motion.div ref={categoryRef} className="add-categories" role="group" aria-label="Category"
-            layoutScroll
-            onPointerDown={(event) => { event.stopPropagation(); chipAxisRef.current = null; }}
-            onPan={(event, info) => {
-              if (isAnimatingRef.current) return;
-              if (!chipAxisRef.current && Math.hypot(info.offset.x, info.offset.y) > 8) {
-                chipAxisRef.current = Math.abs(info.offset.x) > Math.abs(info.offset.y) ? 'horizontal' : 'vertical';
+          <TransactionAmountPayment
+            amount={formAmount}
+            onChange={(next) => {
+              if (next !== formAmount) {
+                setFormAmount(next);
+                setErrors((current) => ({ ...current, amount: '' }));
               }
-              if (chipAxisRef.current === 'horizontal') {
-                movedRef.current = true;
-                categoryRef.current.scrollLeft -= info.delta.x;
-              } else if (chipAxisRef.current === 'vertical') gestureProps.onPan(event, info);
             }}
-            onPanEnd={(event, info) => {
-              if (chipAxisRef.current === 'vertical') gestureProps.onPanEnd(event, info);
+            amountInputRef={amountInputRef}
+            amountContainerRef={amountRef}
+            paymentMethod={formPaymentMethod}
+            onPaymentMethodChange={setFormPaymentMethod}
+            onPaymentMenuOpenChange={(open) => {
+              paymentMenuOpenRef.current = open;
+              setPaymentMenuOpen(open);
             }}
-            onWheel={(event) => {
-              categoryRef.current.scrollLeft += event.deltaX || event.deltaY;
-            }}
-            onScroll={(event) => {
-              const row = event.currentTarget;
-              const period = row.scrollWidth / 3;
-              if (row.scrollLeft < period / 2) row.scrollLeft += period;
-              else if (row.scrollLeft > period * 1.5) row.scrollLeft -= period;
-            }}>
-            {[0, 1, 2].map((copy) => (
-              <div className="add-category-set" key={copy} aria-hidden={copy !== 1 ? true : undefined}>
-                {chips.map((category) => (
-                  <button
-                    className={categoryId && categoryId === category.id ? 'selected' : ''}
-                    key={category.id || category.name}
-                    onClick={() => {
-                      if (categoryId === category.id || isSavingRef.current) return;
-                      vibrate(8);
-                      setCategoryId(category.id);
-                      setErrors((current) => ({ ...current, category: '' }));
-                    }}
-                    disabled={!category.id || saving || creatingCategory}
-                    tabIndex={copy === 1 ? 0 : -1}
-                    aria-pressed={Boolean(categoryId && categoryId === category.id)}
-                    type="button">
-                    {categoryId && categoryId === category.id && (
-                      <motion.span className="add-category-pill" layoutId={`category-pill-${copy}`}
-                        transition={{ layout: reduceMotion ? { duration: 0 } : pillSpring }}>
-                        <PillFill key={category.id} className="add-category-fill" />
-                      </motion.span>
-                    )}
-                    <span className="add-category-label">{category.name}</span>
-                  </button>
-                ))}
-                <button type="button" aria-label="Add category" tabIndex={copy === 1 ? 0 : -1}
-                  disabled={saving || creatingCategory}
-                  onClick={() => { setAddingCategory(true); setCreateError(''); }}>+</button>
-              </div>
-            ))}
-          </motion.div>
-        </LayoutGroup>
-        {addingCategory && (
-          <div className="add-category-editor">
-            <input aria-label="New category name" placeholder="Category name" maxLength={50}
-              value={categoryName} disabled={creatingCategory}
-              onChange={(event) => { setCategoryName(event.target.value); setCreateError(''); }}
-              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); createCategory(); } }} />
-            <button type="button" disabled={creatingCategory || !categoryName.trim()} onClick={createCategory}>Add</button>
-            <button type="button" disabled={creatingCategory} onClick={() => setAddingCategory(false)}>Cancel</button>
-            {createError && <p className="add-field-error" role="alert">{createError}</p>}
-          </div>
-        )}
-        {errors.category && <p className="add-field-error">{errors.category}</p>}
-        {categoryError && <p className="add-category-error">{categoryError}</p>}
-        <input ref={noteRef} disabled={saving} className="add-note" placeholder="Add a note" aria-label="Add a note" value={note} onChange={(event) => { setNote(event.target.value); setErrors((current) => ({ ...current, note: '' })); }} />
-        {errors.note && <p className="add-field-error">{errors.note}</p>}
-        <button ref={saveButtonRef} className="add-save" onClick={save} type="button" disabled={saving || creatingCategory} aria-busy={saving}>
-          <span style={{ opacity: saving ? 0.55 : 1 }}>Save</span>
-        </button>
-        {saveError && <p className="add-field-error" role="alert">{saveError}</p>}
-      </motion.div>
+            persistPaymentMethod={!editMode}
+            showPaymentMethod={!isInitialTransaction}
+            disabled={preview || saving || editLoading}
+          />
+          {errors.amount && <p className="add-field-error add-amount-error">{errors.amount}</p>}
+          {isInitialTransaction ? (
+            <div className="add-initial-category">Opening balance</div>
+          ) : (
+            <TransactionCategoryChips
+              type={formType}
+              categoryId={formCategoryId}
+              containerRef={categoryRef}
+              gestureProps={gestureProps}
+              isAnimatingRef={isAnimatingRef}
+              movedRef={movedRef}
+              disabled={preview || saving || editLoading}
+              onChange={(nextCategoryId) => {
+                if (isSavingRef.current) return;
+                vibrate(8);
+                updateFormCategory(nextCategoryId);
+                setErrors((current) => ({ ...current, category: '' }));
+              }}
+            />
+          )}
+          {errors.category && <p className="add-field-error">{errors.category}</p>}
+          {!isInitialTransaction && (
+            <TransactionNoteInput
+              inputRef={noteRef}
+              disabled={saving || editLoading}
+              value={formNote}
+              onChange={(next) => {
+                updateFormNote(next);
+                setErrors((current) => ({ ...current, note: '' }));
+              }}
+            />
+          )}
+          {errors.note && <p className="add-field-error">{errors.note}</p>}
+          <button
+            ref={saveButtonRef}
+            className="add-save"
+            onClick={save}
+            type="button"
+            disabled={saving || editLoading || (editMode && (!editChanged || !validAmount))}
+            aria-busy={saving}
+          >
+            <span style={{ opacity: saving ? 0.55 : 1 }}>
+              {saving ? 'Saving…' : editMode ? 'Save changes' : 'Save'}
+            </span>
+          </button>
+          {saveError && <p className="add-field-error" role="alert">{saveError}</p>}
+        </motion.div>
       </motion.div>
       {overlay}
       {revealing && (
         <motion.div className="add-save-reveal" inert aria-hidden="true"
           style={{ clipPath: saveClip, opacity: reduceMotion ? crossfade : 1 }}>
-          <Home preview textStyle={{ opacity: reduceMotion ? 1 : homeOpacity, y: homeY }} />
+          {editMode ? <Transactions preview />
+            : <Home preview textStyle={{ opacity: reduceMotion ? 1 : homeOpacity, y: homeY }} />}
         </motion.div>
       )}
     </motion.main>

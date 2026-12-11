@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, animate, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { createPortal } from 'react-dom';
+import { normalizeAmount } from '../../ui/amountInput.js';
+import { getCategoriesByType } from '../../ui/categories.js';
+import { PAYMENT_METHODS, getPaymentMethod } from '../../ui/paymentMethods.js';
+import { PILL_SPRING } from '../../ui/animationSprings.js';
+import { vibrate } from '../../ui/haptics.js';
+import { PaymentMethodIcon } from '../ui/PaymentMethodIcon.jsx';
+import { AnimatedPillFill, AnimatedSegmentedControl } from '../ui/AnimatedSegmentedControl.jsx';
+
+const SHOW_METHOD_LABEL = true;
+const PAYMENT_METHOD_STORAGE_KEY = 'expense-payment-method';
+const WALLET_BASELINE_OFFSET = 0;
+export const TRANSACTION_TYPE_OPTIONS = [
+  { value: 'expense', label: 'Expense' },
+  { value: 'income', label: 'Income' },
+];
+
+export function loadLastUsedPaymentMethod() {
+  try {
+    return getPaymentMethod(localStorage.getItem(PAYMENT_METHOD_STORAGE_KEY))?.id || 'upi';
+  } catch {
+    return 'upi';
+  }
+}
+
+function PaymentMethodPicker({
+  value,
+  onChange,
+  onOpenChange,
+  disabled,
+  baselineRef,
+  persistSelection = true,
+}) {
+  const [open, setOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const itemRefs = useRef([]);
+  const closeTimerRef = useRef(null);
+  const historyEntryRef = useRef(false);
+  const historyStateRef = useRef(null);
+  const historyUrlRef = useRef('');
+  const onOpenChangeRef = useRef(onOpenChange);
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  const setOpenState = useCallback((next) => {
+    setOpen(next);
+    onOpenChangeRef.current?.(next);
+  }, []);
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const shouldRestoreFocus = restoreFocus && menuRef.current?.contains(document.activeElement);
+    setOpenState(false);
+    if (shouldRestoreFocus) {
+      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+    }
+  }, [setOpenState]);
+
+  const openMenu = useCallback(() => {
+    setActiveIndex(Math.max(0, PAYMENT_METHODS.findIndex((method) => method.id === value)));
+    setMenuPosition(null);
+    setOpenState(true);
+  }, [setOpenState, value]);
+
+  function chooseMethod(methodId) {
+    if (methodId !== value) {
+      onChange(methodId);
+      if (persistSelection) {
+        try {
+          localStorage.setItem(PAYMENT_METHOD_STORAGE_KEY, methodId);
+        } catch {
+          // The current selection remains usable if browser storage is unavailable.
+        }
+      }
+      vibrate(8);
+      if (triggerRef.current) {
+        animate(triggerRef.current, { scale: [1, 1.06, 1] }, { duration: 0.24, ease: 'easeOut' });
+      }
+    }
+    closeTimerRef.current = setTimeout(() => closeMenu(true), 120);
+  }
+
+  function focusOption(index) {
+    const nextIndex = (index + PAYMENT_METHODS.length) % PAYMENT_METHODS.length;
+    setActiveIndex(nextIndex);
+    itemRefs.current[nextIndex]?.focus();
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const positionMenu = () => {
+      const trigger = triggerRef.current;
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+
+      const triggerRect = trigger.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const minLeft = (viewport?.offsetLeft || 0) + 8;
+      const maxRight = (viewport?.offsetLeft || 0) + (viewport?.width || window.innerWidth) - 8;
+      const minTop = (viewport?.offsetTop || 0) + 8;
+      const maxBottom = (viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight) - 8;
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      const centerX = triggerRect.left + triggerRect.width / 2;
+      const left = Math.max(minLeft, Math.min(maxRight - width, centerX - width / 2));
+      let top = triggerRect.bottom + 8;
+      let originY = 'top';
+
+      if (top + height > maxBottom && triggerRect.top - height - 8 >= minTop) {
+        top = triggerRect.top - height - 8;
+        originY = 'bottom';
+      }
+      top = Math.max(minTop, Math.min(maxBottom - height, top));
+      setMenuPosition({
+        left,
+        top,
+        transformOrigin: `${Math.min(width - 16, Math.max(16, centerX - left))}px ${originY}`,
+      });
+    };
+
+    positionMenu();
+    window.addEventListener('resize', positionMenu);
+    window.visualViewport?.addEventListener('resize', positionMenu);
+    window.visualViewport?.addEventListener('scroll', positionMenu);
+    return () => {
+      window.removeEventListener('resize', positionMenu);
+      window.visualViewport?.removeEventListener('resize', positionMenu);
+      window.visualViewport?.removeEventListener('scroll', positionMenu);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const onOutsidePointerDown = (event) => {
+      if (menuRef.current?.contains(event.target) || triggerRef.current?.contains(event.target)) return;
+      closeMenu();
+    };
+    const onPopState = (event) => {
+      if (!historyEntryRef.current) return;
+      event.stopImmediatePropagation();
+      window.history.pushState(historyStateRef.current, '', historyUrlRef.current);
+      closeMenu(true);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(true);
+      }
+    };
+
+    historyStateRef.current = window.history.state;
+    historyUrlRef.current = window.location.href;
+    window.history.pushState(historyStateRef.current, '', historyUrlRef.current);
+    historyEntryRef.current = true;
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('popstate', onPopState, true);
+    return () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('popstate', onPopState, true);
+      if (historyEntryRef.current) {
+        historyEntryRef.current = false;
+        window.history.back();
+      }
+    };
+  }, [open, closeMenu]);
+
+  useEffect(() => () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+  }, []);
+
+  return (
+    <>
+      <motion.button
+        ref={triggerRef}
+        className={`add-payment-trigger${open ? ' open' : ''}`}
+        type="button"
+        aria-label="Payment method"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => open ? closeMenu() : openMenu()}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (!open) openMenu();
+            requestAnimationFrame(() => focusOption(
+              event.key === 'ArrowUp' ? PAYMENT_METHODS.length - 1 : 0,
+            ));
+          }
+        }}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6H21v13H5.5A2.5 2.5 0 0 1 3 16.5z" />
+          <path d="M3 9h18M16 13h3" />
+        </svg>
+      </motion.button>
+      <span className="add-payment-label">
+        {SHOW_METHOD_LABEL && getPaymentMethod(value)?.label}
+        <span ref={baselineRef} className="add-baseline-marker" aria-hidden="true" />
+      </span>
+      {createPortal(
+        <AnimatePresence>
+          {open && (
+            <motion.div
+              ref={menuRef}
+              key="payment-method-menu"
+              className="add-payment-menu"
+              role="menu"
+              aria-label="Payment method"
+              style={{
+                position: 'fixed',
+                left: menuPosition?.left ?? 8,
+                top: menuPosition?.top ?? 8,
+                transformOrigin: menuPosition?.transformOrigin || 'center top',
+                visibility: menuPosition ? 'visible' : 'hidden',
+              }}
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduceMotion
+                ? { opacity: 0, transition: { duration: 0.12 } }
+                : { opacity: 0, scale: 0.92, transition: { duration: 0.15, ease: 'easeIn' } }}
+              transition={reduceMotion ? { duration: 0.12 } : PILL_SPRING}
+              onPointerDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                const targetIndex = Number(event.target.dataset.paymentIndex);
+                const index = Number.isInteger(targetIndex) ? targetIndex : activeIndex;
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  focusOption(index + (event.key === 'ArrowDown' ? 1 : -1));
+                } else if (event.key === 'Home' || event.key === 'End') {
+                  event.preventDefault();
+                  focusOption(event.key === 'Home' ? 0 : PAYMENT_METHODS.length - 1);
+                }
+              }}
+            >
+              {PAYMENT_METHODS.map((method, index) => (
+                <motion.button
+                  key={method.id}
+                  ref={(element) => { itemRefs.current[index] = element; }}
+                  className={`add-payment-option${value === method.id ? ' selected' : ''}`}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={value === method.id}
+                  data-payment-index={index}
+                  tabIndex={activeIndex === index ? 0 : -1}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: reduceMotion ? 0.12 : 0.18, delay: reduceMotion ? 0 : index * 0.03 }}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => chooseMethod(method.id)}
+                >
+                  <PaymentMethodIcon methodId={method.id} className="add-payment-option-icon" />
+                  <span>{method.label}</span>
+                  {value === method.id && (
+                    <svg className="add-payment-check" viewBox="0 0 16 16" fill="none"
+                      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+                      strokeLinejoin="round" aria-hidden="true">
+                      <path d="m3 8 3.2 3.2L13 4.5" />
+                    </svg>
+                  )}
+                </motion.button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+export function TransactionAmountPayment({
+  amount,
+  onChange,
+  amountInputRef,
+  amountContainerRef,
+  paymentMethod,
+  onPaymentMethodChange,
+  onPaymentMenuOpenChange,
+  showPaymentMethod = true,
+  disabled = false,
+  compact = false,
+  persistPaymentMethod = true,
+}) {
+  const rowRef = useRef(null);
+  const amountBaselineRef = useRef(null);
+  const paymentControlRef = useRef(null);
+  const paymentBaselineRef = useRef(null);
+  const [paymentControlPosition, setPaymentControlPosition] = useState(null);
+  const [whole, decimal] = amount.split('.');
+  const displayedAmount = Number(whole || 0).toLocaleString('en-IN') +
+    (decimal !== undefined ? `.${decimal}` : '');
+  const preferredFontSize = compact
+    ? displayedAmount.length > 10 ? 26 : displayedAmount.length > 7 ? 32 : 40
+    : displayedAmount.length > 10 ? 32 : displayedAmount.length > 7 ? 40 : 56;
+  const [fontSize, setFontSize] = useState(preferredFontSize);
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const amountElement = amountContainerRef.current;
+    const amountBaseline = amountBaselineRef.current;
+    const control = showPaymentMethod ? paymentControlRef.current : null;
+    const controlBaseline = showPaymentMethod ? paymentBaselineRef.current : null;
+    if (!row || !amountElement || (showPaymentMethod && (!amountBaseline || !control || !controlBaseline))) {
+      return undefined;
+    }
+
+    const measure = () => {
+      const rowRect = row.getBoundingClientRect();
+      const amountRect = amountElement.getBoundingClientRect();
+      const availableWidth = showPaymentMethod
+        ? Math.max(0, rowRect.width - 2 * (8 + control.offsetWidth))
+        : rowRect.width;
+      const preferredWidth = amountRect.width * preferredFontSize / Math.max(1, fontSize);
+      const nextFontSize = Math.max(
+        18,
+        preferredFontSize * Math.min(1, availableWidth / Math.max(1, preferredWidth)),
+      );
+      setFontSize((current) =>
+        Math.abs(current - nextFontSize) < 0.25 ? current : nextFontSize,
+      );
+
+      if (!showPaymentMethod) return;
+      const amountBaselineRect = amountBaseline.getBoundingClientRect();
+      const controlRect = control.getBoundingClientRect();
+      const controlBaselineRect = controlBaseline.getBoundingClientRect();
+      const nextPosition = {
+        left: amountRect.right - rowRect.left + 8,
+        top: amountBaselineRect.top - rowRect.top -
+          (controlBaselineRect.top - controlRect.top) + WALLET_BASELINE_OFFSET,
+      };
+      setPaymentControlPosition((current) => current &&
+        Math.abs(current.left - nextPosition.left) < 0.25 &&
+        Math.abs(current.top - nextPosition.top) < 0.25
+        ? current : nextPosition);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    observer.observe(amountElement);
+    if (control) observer.observe(control);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [amountContainerRef, fontSize, preferredFontSize, showPaymentMethod, displayedAmount]);
+
+  function handleAmountChange(event) {
+    onChange(normalizeAmount(event.target.value, amount));
+  }
+
+  return (
+    <div ref={rowRef} className="add-amount-row">
+      <div
+        ref={amountContainerRef}
+        className="add-amount"
+        style={{ fontSize }}
+      >
+        <span aria-hidden="true">₹{displayedAmount}</span>
+        {showPaymentMethod && (
+          <span ref={amountBaselineRef} className="add-baseline-marker" aria-hidden="true" />
+        )}
+        <span className="add-cursor" />
+        <input
+          ref={amountInputRef}
+          className="add-amount-input"
+          type="text"
+          inputMode="decimal"
+          aria-label="Amount in rupees"
+          autoComplete="off"
+          value={amount}
+          onChange={handleAmountChange}
+          disabled={disabled}
+        />
+      </div>
+      {showPaymentMethod && (
+        <div
+          ref={paymentControlRef}
+          className="add-payment-control"
+          style={{
+            left: paymentControlPosition?.left ?? 0,
+            top: paymentControlPosition?.top ?? 0,
+            visibility: paymentControlPosition ? 'visible' : 'hidden',
+          }}
+        >
+          <PaymentMethodPicker
+            value={paymentMethod}
+            onChange={onPaymentMethodChange}
+            onOpenChange={onPaymentMenuOpenChange}
+            disabled={disabled}
+            baselineRef={paymentBaselineRef}
+            persistSelection={persistPaymentMethod}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TransactionCategoryChips({
+  type,
+  categoryId,
+  onChange,
+  disabled = false,
+  containerRef,
+  gestureProps,
+  isAnimatingRef,
+  movedRef,
+}) {
+  const groupId = useId();
+  const reduceMotion = useReducedMotion();
+  const rowRef = useRef(null);
+  const axisRef = useRef(null);
+  const chips = getCategoriesByType(type);
+
+  useEffect(() => {
+    const row = rowRef.current;
+    if (row) row.scrollLeft = row.scrollWidth / 3;
+  }, [type]);
+
+  return (
+    <LayoutGroup id={groupId}>
+      <motion.div
+        ref={(element) => {
+          rowRef.current = element;
+          if (containerRef) containerRef.current = element;
+        }}
+        className="add-categories"
+        role="group"
+        aria-label="Category"
+        layoutScroll
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          axisRef.current = null;
+        }}
+        onPan={(event, info) => {
+          if (isAnimatingRef?.current) return;
+          if (!axisRef.current && Math.hypot(info.offset.x, info.offset.y) > 8) {
+            axisRef.current = Math.abs(info.offset.x) > Math.abs(info.offset.y)
+              ? 'horizontal' : 'vertical';
+          }
+          if (axisRef.current === 'horizontal') {
+            if (movedRef) movedRef.current = true;
+            rowRef.current.scrollLeft -= info.delta.x;
+          } else if (axisRef.current === 'vertical') {
+            gestureProps?.onPan?.(event, info);
+          }
+        }}
+        onPanEnd={(event, info) => {
+          if (axisRef.current === 'vertical') gestureProps?.onPanEnd?.(event, info);
+        }}
+        onWheel={(event) => {
+          rowRef.current.scrollLeft += event.deltaX || event.deltaY;
+        }}
+        onScroll={(event) => {
+          const row = event.currentTarget;
+          const period = row.scrollWidth / 3;
+          if (row.scrollLeft < period / 2) row.scrollLeft += period;
+          else if (row.scrollLeft > period * 1.5) row.scrollLeft -= period;
+        }}
+      >
+        {[0, 1, 2].map((copy) => (
+          <div className="add-category-set" key={copy} aria-hidden={copy !== 1 ? true : undefined}>
+            {chips.map((category) => (
+              <button
+                className={categoryId === category.id ? 'selected' : ''}
+                key={category.id}
+                onClick={() => {
+                  if (categoryId === category.id || disabled) return;
+                  onChange(category.id);
+                }}
+                disabled={disabled}
+                tabIndex={copy === 1 ? 0 : -1}
+                aria-pressed={categoryId === category.id}
+                type="button"
+              >
+                {categoryId === category.id && (
+                  <motion.span
+                    className="add-category-pill"
+                    layoutId={`category-pill-${copy}`}
+                    transition={{ layout: reduceMotion ? { duration: 0 } : PILL_SPRING }}
+                  >
+                    <AnimatedPillFill key={category.id} className="add-category-fill" />
+                  </motion.span>
+                )}
+                <span className="add-category-label">{category.label}</span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </motion.div>
+    </LayoutGroup>
+  );
+}
+
+export function TransactionNoteInput({
+  value,
+  onChange,
+  inputRef,
+  disabled = false,
+  className = 'add-note',
+}) {
+  return (
+    <input
+      ref={inputRef}
+      disabled={disabled}
+      className={className}
+      placeholder="Add a note"
+      aria-label="Add a note"
+      maxLength={100}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+export function TransactionTypeToggle({ value, onChange, disabled = false, className = 'add-toggle' }) {
+  return (
+    <AnimatedSegmentedControl
+      options={TRANSACTION_TYPE_OPTIONS}
+      value={value}
+      onChange={onChange}
+      ariaLabel="Transaction type"
+      className={className}
+      trackClassName="add-toggle-track"
+      pillClassName="add-toggle-pill"
+      activeClassName="selected"
+      disabled={disabled}
+    />
+  );
+}

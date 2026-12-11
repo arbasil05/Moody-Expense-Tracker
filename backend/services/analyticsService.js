@@ -1,7 +1,8 @@
 import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
-import User from '../models/User.js';
+import { getCategory } from '../config/categories.js';
 import { AppError } from './authService.js';
+import { getMonthStartInTimeZone } from '../utils/dateRanges.js';
 
 const getTimezone = () => process.env.REPORTING_TIMEZONE || 'Asia/Kolkata';
 
@@ -63,6 +64,7 @@ function buildBaseMatch(userId, start, end, type = null) {
     deletedAt: null,
     date: { $gte: start, $lte: end },
   };
+  match.isInitial = { $ne: true };
   if (type) {
     match.type = type;
   }
@@ -74,6 +76,14 @@ function buildBaseMatch(userId, start, end, type = null) {
  */
 export async function getOverview(userId, query) {
   const { start, end } = resolveDateRange(query);
+  const now = new Date();
+  const timeZone = query.timeZone || getTimezone();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+  } catch {
+    throw new AppError(400, 'Invalid timeZone');
+  }
+  const monthStart = getMonthStartInTimeZone(now, timeZone);
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -117,21 +127,9 @@ export async function getOverview(userId, query) {
             { $sort: { amount: -1 } },
             { $limit: 1 },
             {
-              $lookup: {
-                from: 'categories',
-                localField: '_id',
-                foreignField: '_id',
-                as: 'category',
-              },
-            },
-            { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-            {
               $project: {
                 _id: 0,
-                categoryId: { $toString: '$_id' },
-                name: { $ifNull: ['$category.name', 'Uncategorized'] },
-                icon: { $ifNull: ['$category.icon', 'circle-help'] },
-                color: { $ifNull: ['$category.color', '#64748B'] },
+                categoryId: '$_id',
                 amount: 1,
               },
             },
@@ -145,17 +143,30 @@ export async function getOverview(userId, query) {
       totalExpenses: 0,
       transactionCount: 0,
     };
+    const topCategoryRow = result?.topCategory?.[0];
+    const topCategory = topCategoryRow
+      ? (() => {
+        const category = getCategory(topCategoryRow.categoryId, 'expense');
+        return {
+          categoryId: category.id,
+          name: category.label,
+          icon: category.icon,
+          color: category.color,
+          amount: topCategoryRow.amount,
+        };
+      })()
+      : null;
 
     return {
       totalIncome: totals.totalIncome,
       totalExpenses: totals.totalExpenses,
       netBalance: totals.totalIncome - totals.totalExpenses,
       transactionCount: totals.transactionCount,
-      highestSpendingCategory: result?.topCategory?.[0] || null,
+      highestSpendingCategory: topCategory,
     };
   };
 
-  const [current, previous, todayResult, allTime, user] = await Promise.all([
+  const [current, previous, todayResult, allTime, incomeThisMonthResult] = await Promise.all([
     aggregatePeriod(start, end),
     aggregatePeriod(prevStart, prevEnd),
     Transaction.aggregate([
@@ -169,7 +180,18 @@ export async function getOverview(userId, query) {
         net: { $sum: { $cond: [{ $eq: ['$type', 'income'] }, '$amount', { $multiply: ['$amount', -1] }] } },
       } },
     ]),
-    User.findById(userId).select('openingBalance').lean(),
+    Transaction.aggregate([
+      {
+        $match: {
+          userId: toObjectId(userId),
+          deletedAt: null,
+          isInitial: { $ne: true },
+          type: 'income',
+          date: { $gte: monthStart, $lte: now },
+        },
+      },
+      { $group: { _id: null, amount: { $sum: '$amount' } } },
+    ]),
   ]);
 
   return {
@@ -177,8 +199,8 @@ export async function getOverview(userId, query) {
     totalIncome: current.totalIncome,
     totalExpenses: current.totalExpenses,
     todaySpent: todayResult[0]?.amount || 0,
-    // Opening balance is entered in rupees; transaction amounts are stored in paise.
-    balance: Math.round((user?.openingBalance ?? 0) * 100) + (allTime[0]?.net ?? 0),
+    balance: allTime[0]?.net ?? 0,
+    incomeThisMonth: incomeThisMonthResult[0]?.amount ?? 0,
     netBalance: current.netBalance,
     transactionCount: current.transactionCount,
     averageDailySpending: Math.round(current.totalExpenses / days),
@@ -262,32 +284,28 @@ export async function getCategoryBreakdown(userId, query) {
       },
     },
     { $sort: { amount: -1 } },
-    {
-      $lookup: {
-        from: 'categories',
-        localField: '_id',
-        foreignField: '_id',
-        as: 'category',
-      },
-    },
-    { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-    {
-      $project: {
-        _id: 0,
-        categoryId: { $toString: '$_id' },
-        name: { $ifNull: ['$category.name', 'Uncategorized'] },
-        icon: { $ifNull: ['$category.icon', 'circle-help'] },
-        color: { $ifNull: ['$category.color', '#64748B'] },
-        amount: 1,
-        transactionCount: 1,
-      },
-    },
   ]);
 
-  const totalAmount = rows.reduce((sum, r) => sum + r.amount, 0);
-  const breakdown = rows.map((r) => ({
-    ...r,
-    percentage: totalAmount > 0 ? Number(((r.amount / totalAmount) * 100).toFixed(2)) : 0,
+  const groupedByCategory = new Map();
+  for (const row of rows) {
+    const category = getCategory(row._id, type);
+    const previous = groupedByCategory.get(category.id);
+    groupedByCategory.set(category.id, {
+      categoryId: category.id,
+      name: category.label,
+      icon: category.icon,
+      color: category.color,
+      amount: (previous?.amount || 0) + row.amount,
+      transactionCount: (previous?.transactionCount || 0) + row.transactionCount,
+    });
+  }
+  const categoryRows = [...groupedByCategory.values()].sort((a, b) => b.amount - a.amount);
+  const totalAmount = categoryRows.reduce((sum, row) => sum + row.amount, 0);
+  const breakdown = categoryRows.map((row) => ({
+    ...row,
+    percentage: totalAmount > 0
+      ? Number(((row.amount / totalAmount) * 100).toFixed(2))
+      : 0,
   }));
 
   return { type, period: { startDate: start, endDate: end }, totalAmount, breakdown };
@@ -472,22 +490,13 @@ export async function getRangeAnalytics(userId, query) {
         ],
         categories: [
           {
-            $lookup: {
-              from: 'categories',
-              localField: 'categoryId',
-              foreignField: '_id',
-              as: 'category',
-            },
-          },
-          { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-          {
             $group: {
-              _id: { $ifNull: ['$category.name', 'Uncategorized'] },
+              _id: '$categoryId',
               total: { $sum: '$amount' },
             },
           },
           { $sort: { total: -1, _id: 1 } },
-          { $project: { _id: 0, name: '$_id', total: 1 } },
+          { $project: { _id: 0, categoryId: '$_id', total: 1 } },
         ],
       },
     },

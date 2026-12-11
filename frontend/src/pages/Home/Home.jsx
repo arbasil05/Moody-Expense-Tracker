@@ -11,8 +11,13 @@ import { Analytics, invalidateAnalytics, prefetchAnalytics, markAnalyticsReveale
 import './Home.css';
 
 export function Home({ preview = false, textStyle }) {
-  const { totalSpent, todaySpent, balance, isLoading } =
-    useDashboard(undefined, preview);
+  const {
+    totalSpent,
+    todaySpent,
+    balance,
+    incomeThisMonth,
+    isLoading,
+  } = useDashboard(undefined, preview);
   const [view, setView] = useState(() => {
     try {
       const saved = localStorage.getItem('expense-home-view');
@@ -89,8 +94,10 @@ export function Home({ preview = false, textStyle }) {
             totalSpent={totalSpent}
             todaySpent={todaySpent}
             left={balance}
+            incomeThisMonth={incomeThisMonth}
             isLoading={isLoading}
             view={view}
+            animateAmount={!preview}
           />
           </motion.div>
         </div>

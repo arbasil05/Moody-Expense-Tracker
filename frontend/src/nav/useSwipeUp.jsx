@@ -3,12 +3,19 @@ import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { vibrate } from '../ui/haptics.js';
 
+export const OPEN_FROM_TAP_X = false;
+
 function SwipeOverlayTarget({ path, activeTarget, children }) {
-  const display = useTransform(activeTarget, (target) => target === path ? 'block' : 'none');
+  const display = useTransform(activeTarget, (target) =>
+    target === path || target.startsWith(`${path}?`) ? 'block' : 'none');
   return <motion.div style={{ display }}>{children}</motion.div>;
 }
 
-export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipeUp } = {}) {
+export function useSwipeUp(
+  routes,
+  previews,
+  { blockSelector, onCommit, canSwipeUp, onNavigate } = {},
+) {
   const navigate = useNavigate();
   const location = useLocation();
   const reduceMotion = useReducedMotion();
@@ -45,6 +52,69 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
       : `${cross} ${axis === 'down' ? height - main : main}`;
     return `path('M ${point(0, height)} L ${point(0, edgeY)} C ${point(left, edgeY)}, ${point(x - halfWidth * 0.35, tipY)}, ${point(x, tipY)} C ${point(x + halfWidth * 0.35, tipY)}, ${point(right, edgeY)}, ${point(width, edgeY)} L ${point(width, height)} Z')`;
   });
+
+  function navigateAfterTransition(destination, axis, options = {}) {
+    if (options.onComplete) {
+      options.onComplete();
+      return;
+    }
+    if (onNavigate) {
+      onNavigate(destination, axis, options);
+      return;
+    }
+    const defaultOptions = destination === '/add' && location.pathname !== '/'
+      ? { state: { from: location.pathname } } : undefined;
+    navigate(destination, options.navigateOptions || defaultOptions);
+  }
+
+  function animateCommittedTransition(destination, axis, options = {}) {
+    if (isAnimatingRef.current) return false;
+    isAnimatingRef.current = true;
+    activeDirection.set(axis);
+    activeTarget.set(destination);
+    onCommit?.(axis);
+    const startProgress = progress.get();
+    animationRef.current = animate(progress, 1, {
+      duration: 0.35 + 0.45 * (1 - startProgress),
+      ease: [0.22, 1, 0.36, 1],
+      onComplete: () => {
+        if (multiTouchRef.current) {
+          isAnimatingRef.current = false;
+          return;
+        }
+        isAnimatingRef.current = false;
+        animationRef.current = null;
+        vibrate(18);
+        navigateAfterTransition(destination, axis, options);
+      },
+    });
+    return true;
+  }
+
+  function playTransition(destination, {
+    direction: axis = 'up',
+    startX,
+    navigateOptions,
+    onComplete,
+  } = {}) {
+    if (isAnimatingRef.current) return false;
+    direction.current = axis;
+    wasAboveThreshold.current = false;
+    progress.set(0);
+    activeDirection.set(axis);
+    activeTarget.set(destination);
+    fingerX.set(Number.isFinite(startX) ? startX : window.innerWidth / 2);
+    return animateCommittedTransition(destination, axis, { navigateOptions, onComplete });
+  }
+
+  function openAdd({ editId, x } = {}) {
+    if (typeof editId !== 'string' || !editId || isAnimatingRef.current) return false;
+    return playTransition(`/add?edit=${encodeURIComponent(editId)}`, {
+      direction: 'up',
+      startX: OPEN_FROM_TAP_X && Number.isFinite(x) ? x : window.innerWidth / 2,
+      navigateOptions: { state: { from: location.pathname } },
+    });
+  }
 
   function handlePan(event, info) {
     const distance = Math.hypot(info.offset.x, info.offset.y);
@@ -85,23 +155,7 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
     wasAboveThreshold.current = false;
     if (!wasUpward) return;
     if (shouldCommit) {
-      isAnimatingRef.current = true;
-      onCommit?.(committedDirection);
-      animationRef.current = animate(progress, 1, {
-        duration: 0.35 + 0.45 * (1 - progress.get()),
-        ease: [0.22, 1, 0.36, 1],
-        onComplete: () => {
-          if (multiTouchRef.current) {
-            isAnimatingRef.current = false;
-            return;
-          }
-          isAnimatingRef.current = false;
-          animationRef.current = null;
-          vibrate(18);
-          navigate(destination, destination === '/add' && location.pathname !== '/'
-            ? { state: { from: location.pathname } } : undefined);
-        },
-      });
+      animateCommittedTransition(destination, committedDirection);
     } else if (progress.get() > 0) {
       isAnimatingRef.current = true;
       animationRef.current = animate(progress, 0, {
@@ -123,6 +177,8 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
     progress,
     movedRef,
     isAnimatingRef,
+    playTransition,
+    openAdd,
     contentStyle: { opacity, x, y },
     gestureProps: {
       onPointerDownCapture: (event) => {

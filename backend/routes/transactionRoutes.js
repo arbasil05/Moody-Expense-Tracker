@@ -8,11 +8,13 @@ import {
   update,
 } from '../controllers/transactionController.js';
 import { protect, validate, verifyCsrf } from '../middleware/authMiddleware.js';
+import { PAYMENT_METHOD_IDS } from '../config/paymentMethods.js';
 
 const router = Router();
 
-const objectIdRegex = /^[a-fA-F0-9]{24}$/;
-const paymentMethodEnum = z.enum(['cash', 'UPI', 'card', 'bank transfer', 'other']);
+const paymentMethodEnum = z.enum(PAYMENT_METHOD_IDS, {
+  error: 'Payment method must be upi, card, or cash',
+});
 const typeEnum = z.enum(['income', 'expense']);
 
 const createTransactionSchema = z.object({
@@ -21,10 +23,10 @@ const createTransactionSchema = z.object({
     .number({ invalid_type_error: 'Amount must be a number' })
     .int('Amount must be an integer in smallest currency unit (paise)')
     .positive('Amount must be a positive integer'),
-  categoryId: z.string().regex(objectIdRegex, 'Invalid categoryId'),
+  categoryId: z.string().trim().min(1, 'Category ID is required'),
   description: z.string().trim().min(1, 'Description is required').max(200),
   date: z.coerce.date({ invalid_type_error: 'Invalid date' }),
-  paymentMethod: paymentMethodEnum,
+  paymentMethod: paymentMethodEnum.optional(),
   notes: z.string().trim().max(1000).optional().default(''),
   clientId: z.string().uuid('clientId must be a valid UUID'),
 });
@@ -37,12 +39,12 @@ const updateTransactionSchema = z
       .int('Amount must be an integer in smallest currency unit (paise)')
       .positive('Amount must be a positive integer')
       .optional(),
-    categoryId: z.string().regex(objectIdRegex, 'Invalid categoryId').optional(),
-    description: z.string().trim().min(1, 'Description cannot be empty').max(200).optional(),
-    date: z.coerce.date({ invalid_type_error: 'Invalid date' }).optional(),
+    categoryId: z.string().trim().min(1, 'Category ID is required').optional(),
+    description: z.string().trim().min(1, 'Description cannot be empty').max(100).optional(),
     paymentMethod: paymentMethodEnum.optional(),
-    notes: z.string().trim().max(1000).optional(),
+    notes: z.string().trim().max(100).optional(),
   })
+  .strict()
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided for update',
   });

@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { CATEGORY_BY_ID, CATEGORY_IDS } from '../config/categories.js';
+import { PAYMENT_METHOD_IDS } from '../config/paymentMethods.js';
 
 const transactionSchema = new mongoose.Schema(
   {
@@ -26,8 +28,11 @@ const transactionSchema = new mongoose.Schema(
       },
     },
     categoryId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Category',
+      type: String,
+      enum: {
+        values: CATEGORY_IDS,
+        message: 'Category must be one of the fixed category ids',
+      },
       required: [true, 'Category ID is required'],
     },
     description: {
@@ -44,16 +49,19 @@ const transactionSchema = new mongoose.Schema(
     paymentMethod: {
       type: String,
       enum: {
-        values: ['cash', 'UPI', 'card', 'bank transfer', 'other'],
-        message: 'Invalid payment method',
+        values: PAYMENT_METHOD_IDS,
+        message: 'Payment method must be upi, card, or cash',
       },
-      required: [true, 'Payment method is required'],
     },
     notes: {
       type: String,
       trim: true,
       maxlength: [1000, 'Notes must be at most 1000 characters'],
       default: '',
+    },
+    isInitial: {
+      type: Boolean,
+      default: false,
     },
     clientId: {
       type: String,
@@ -70,7 +78,24 @@ const transactionSchema = new mongoose.Schema(
   }
 );
 
+transactionSchema.pre('validate', function validateCategory() {
+  const category = CATEGORY_BY_ID.get(this.categoryId);
+  if (!category) return;
+
+  if (this.isInitial === true) {
+    if (this.type !== 'income' || category.id !== 'opening_balance') {
+      this.invalidate('categoryId', 'Opening balance is reserved for initial income transactions');
+    }
+  } else if (category.type !== this.type || category.type === 'system') {
+    this.invalidate('categoryId', `Category "${category.label}" is not valid for ${this.type} transactions`);
+  }
+});
+
 transactionSchema.index({ userId: 1, clientId: 1 }, { unique: true });
+transactionSchema.index(
+  { userId: 1 },
+  { unique: true, partialFilterExpression: { isInitial: true } },
+);
 transactionSchema.index({ userId: 1, deletedAt: 1, date: -1 });
 
 const Transaction = mongoose.model('Transaction', transactionSchema);

@@ -100,14 +100,74 @@
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
   color: #f5f5f5;
   margin-bottom: 12px;
+}
+
+.animated-amount {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  transform-origin: center;
+}
+
+.animated-amount-static {
+  white-space: pre;
+}
+
+.animated-digit-window {
+  position: relative;
+  display: inline-block;
+  width: 0.62em;
+  height: 1em;
+  overflow: hidden;
+  line-height: 1em;
+  vertical-align: bottom;
+}
+
+.animated-digit-strip {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  line-height: 1em;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.animated-digit {
+  display: block;
+  width: 100%;
+  height: 1em;
+  line-height: 1em;
+  text-align: center;
+}
+
+.animated-digit-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.animated-amount-filter {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .spending-limit {
   margin: 0;
   font-size: 18px;
   color: #92929d;
+}
+
+.spending-income-this-month {
+  color: #10B981;
 }
 
 .category-list {

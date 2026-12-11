@@ -27,7 +27,12 @@ async function fetchJson(path) {
 }
 
 export async function getOverview({ month, year }) {
-  const params = new URLSearchParams({ month: String(month), year: String(year) });
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  const params = new URLSearchParams({
+    month: String(month),
+    year: String(year),
+    timeZone,
+  });
   return fetchJson(`/analytics/overview?${params.toString()}`);
 }
 

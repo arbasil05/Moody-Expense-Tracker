@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import Transaction from '../models/Transaction.js';
 import User from '../models/User.js';
-import { seedDefaultCategories } from './categoryService.js';
 import {
   hashToken,
   parseDurationToMs,
@@ -24,11 +24,61 @@ function sanitizeUser(user) {
     id: user._id.toString(),
     name: user.name,
     email: user.email,
-    openingBalance: user.openingBalance ?? 0,
     onboarded: user.onboarded ?? false,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
+}
+
+async function createInitialTransaction(userId, amount, date) {
+  const existing = await Transaction.findOne({ userId, isInitial: true });
+  if (existing) return existing;
+
+  try {
+    return await Transaction.create({
+      userId,
+      type: 'income',
+      amount,
+      categoryId: 'opening_balance',
+      description: 'Opening balance',
+      date,
+      notes: '',
+      isInitial: true,
+      clientId: `opening-balance-${userId}`,
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    const initial = await Transaction.findOne({ userId, isInitial: true });
+    if (!initial) throw error;
+    return initial;
+  }
+}
+
+async function migrateLegacyOpeningBalance(user) {
+  const legacyUser = await User.collection.findOne(
+    { _id: user._id, openingBalance: { $exists: true } },
+    { projection: { openingBalance: 1, onboarded: 1 } },
+  );
+  if (legacyUser?.onboarded && legacyUser.openingBalance > 0) {
+    const firstTransaction = await Transaction.findOne({
+      userId: user._id,
+      isInitial: { $ne: true },
+    }).sort({ date: 1, _id: 1 }).select('date').lean();
+    const firstTransactionDate = firstTransaction?.date
+      ? new Date(new Date(firstTransaction.date).getTime() - 1)
+      : user.createdAt || new Date();
+
+    await createInitialTransaction(
+      user._id,
+      Math.round(legacyUser.openingBalance * 100),
+      firstTransactionDate,
+    );
+  }
+
+  await User.collection.updateOne(
+    { _id: user._id, openingBalance: { $exists: true } },
+    { $unset: { openingBalance: '' } },
+  );
 }
 
 function constantTimeCompare(a, b) {
@@ -83,8 +133,6 @@ export async function bootstrapUser({ name, email, password, bootstrapSecret }) 
     passwordHash,
   });
 
-  await seedDefaultCategories(user._id);
-
   const { accessToken, refreshToken } = await issueTokensForUser(user);
 
   return {
@@ -112,6 +160,7 @@ export async function loginUser({ email, password }) {
   }
 
   const { accessToken, refreshToken } = await issueTokensForUser(user);
+  await migrateLegacyOpeningBalance(user);
 
   return {
     user: sanitizeUser(user),
@@ -167,6 +216,7 @@ export async function refreshUserTokens(refreshToken) {
   }
 
   const { accessToken, refreshToken: newRefreshToken } = await issueTokensForUser(user);
+  await migrateLegacyOpeningBalance(user);
 
   return {
     user: sanitizeUser(user),
@@ -205,17 +255,33 @@ export async function getAuthenticatedUser(userId) {
   if (!user) {
     throw new AppError(404, 'User not found');
   }
+  await migrateLegacyOpeningBalance(user);
   return sanitizeUser(user);
 }
 
 export async function saveOpeningBalance(userId, openingBalance) {
-  const user = await User.findByIdAndUpdate(
+  const user = await User.findById(userId);
+  if (!user) throw new AppError(404, 'User not found');
+
+  if (openingBalance > 0) {
+    await createInitialTransaction(
+      userId,
+      Math.round(openingBalance * 100),
+      new Date(),
+    );
+  }
+
+  const updatedUser = await User.findByIdAndUpdate(
     userId,
-    { $set: { openingBalance, onboarded: true } },
+    { $set: { onboarded: true } },
     { new: true, runValidators: true },
   );
-  if (!user) throw new AppError(404, 'User not found');
-  return sanitizeUser(user);
+  if (!updatedUser) throw new AppError(404, 'User not found');
+  await User.collection.updateOne(
+    { _id: updatedUser._id, openingBalance: { $exists: true } },
+    { $unset: { openingBalance: '' } },
+  );
+  return sanitizeUser(updatedUser);
 }
 
 /**

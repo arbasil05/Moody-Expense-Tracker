@@ -70,51 +70,17 @@ backend/
 | `GET` | `/me` | Access Cookie | No | Return authenticated user profile |
 | `PATCH` | `/change-password` | Access Cookie | Yes | Verify current password, update password, revoke tokens |
 
-## Categories API (`/api/v1/categories`)
+## Fixed categories
 
-All category endpoints require authentication (`accessToken` cookie). State-changing routes (`POST`, `PATCH`, `DELETE`) also require the `X-CSRF-Token` header.
+Transactions store stable category ids rather than category document ids or display labels. The fixed catalog is duplicated in `frontend/src/ui/categories.js` and `backend/config/categories.js`; keep both lists synchronized. The `/api/v1/categories` CRUD endpoint is removed.
 
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/` | List categories (filter by `type`, `isArchived`; excludes archived by default) |
-| `POST` | `/` | Create a custom category |
-| `GET` | `/:id` | Get category details |
-| `PATCH` | `/:id` | Update a custom category (`name`, `icon`, `color`) |
-| `DELETE` | `/:id` | Delete a custom category (blocked if in use by transactions) |
-| `PATCH` | `/:id/archive` | Archive or unarchive a category |
+Existing data must be migrated once before running the updated backend:
 
-### Example: Create Category (`POST /api/v1/categories`)
-
-Request:
-```json
-{
-  "name": "Subscriptions",
-  "type": "expense",
-  "icon": "repeat",
-  "color": "#6366F1"
-}
+```bash
+npm run migrate:categories
 ```
 
-Response (`201`):
-```json
-{
-  "success": true,
-  "message": "Category created successfully",
-  "data": {
-    "category": {
-      "id": "6758a1b2c3d4e5f60718293c",
-      "name": "Subscriptions",
-      "type": "expense",
-      "icon": "repeat",
-      "color": "#6366F1",
-      "isDefault": false,
-      "isArchived": false,
-      "createdAt": "2026-12-10T18:35:00.000Z",
-      "updatedAt": "2026-12-10T18:35:00.000Z"
-    }
-  }
-}
-```
+The migration maps legacy names to fixed ids, stores backups in MongoDB's `categoryMigrationBackups` collection, and drops the old per-user `categories` collection. It is safe to run again.
 
 ## Analytics API (`/api/v1/analytics`)
 
@@ -122,7 +88,7 @@ All analytics endpoints require authentication (`accessToken` cookie) and use Mo
 
 | Method | Endpoint | Query Parameters | Description |
 | --- | --- | --- | --- |
-| `GET` | `/overview` | `startDate`, `endDate`, `month`, `year` | Totals, net balance, average daily spending, top category, and previous-period % comparison |
+| `GET` | `/overview` | `startDate`, `endDate`, `month`, `year`, `timeZone` | Totals, net balance, current-month earned income, average daily spending, top category, and previous-period % comparison |
 | `GET` | `/trends` | `startDate`, `endDate`, `month`, `year`, `interval` (`daily`\|`weekly`\|`monthly`) | Chart-ready income vs expense trends |
 | `GET` | `/category-breakdown` | `startDate`, `endDate`, `month`, `year`, `type` (`expense`\|`income`) | Category-wise totals and percentages |
 | `GET` | `/daily` | `startDate`, `endDate`, `month`, `year` | Daily income, expense, transaction count, and average daily expenditure |
@@ -130,7 +96,7 @@ All analytics endpoints require authentication (`accessToken` cookie) and use Mo
 | `GET` | `/calendar` | `month`, `year` | Daily spending totals and counts for calendar heatmap |
 | `GET` | `/payment-methods` | `startDate`, `endDate`, `month`, `year`, `type` | Amount and percentage grouped by payment method |
 
-### Example: Overview (`GET /api/v1/analytics/overview?month=12&year=2026`)
+### Example: Overview (`GET /api/v1/analytics/overview?month=12&year=2026&timeZone=Asia%2FKolkata`)
 
 Response (`200`):
 ```json
@@ -144,10 +110,11 @@ Response (`200`):
     "totalIncome": 500000,
     "totalExpenses": 25000,
     "netBalance": 475000,
+    "incomeThisMonth": 15000,
     "transactionCount": 2,
     "averageDailySpending": 806,
     "highestSpendingCategory": {
-      "categoryId": "6758a1b2c3d4e5f60718293a",
+      "categoryId": "food",
       "name": "Food",
       "icon": "utensils",
       "color": "#EF4444",

@@ -24,10 +24,14 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const login = useCallback(async (credentials) => {
+  const login = useCallback(async (credentials, { deferUserUpdate = false } = {}) => {
     const authenticatedUser = await loginRequest(credentials);
-    setUser(authenticatedUser);
+    if (!deferUserUpdate) setUser(authenticatedUser);
     return authenticatedUser;
+  }, []);
+
+  const completeLogin = useCallback((authenticatedUser) => {
+    setUser(authenticatedUser);
   }, []);
 
   const logout = useCallback(() => {
@@ -38,7 +42,10 @@ export function AuthProvider({ children }) {
     setUser(profile);
   }, []);
 
-  const value = useMemo(() => ({ user, loading, login, logout, finishOnboarding }), [user, loading, login, logout, finishOnboarding]);
+  const value = useMemo(
+    () => ({ user, loading, login, completeLogin, logout, finishOnboarding }),
+    [user, loading, login, completeLogin, logout, finishOnboarding],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

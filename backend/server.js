@@ -7,7 +7,6 @@ import { connectDB } from './config/db.js';
 import { errorHandler } from './middleware/authMiddleware.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 import authRoutes from './routes/authRoutes.js';
-import categoryRoutes from './routes/categoryRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
 
@@ -30,7 +29,9 @@ const REQUIRED_ENV_VARS = [
 ];
 
 function validateEnv() {
-  const missing = REQUIRED_ENV_VARS.filter((key) => !process.env[key]?.trim());
+  const missing = REQUIRED_ENV_VARS.filter((key) =>
+    !(key === 'PORT' && process.env.VERCEL) && !process.env[key]?.trim()
+  );
   if (missing.length > 0) {
     console.error(`Missing required environment variables: ${missing.join(', ')}`);
     process.exit(1);
@@ -57,7 +58,6 @@ app.get('/api/v1/health', (req, res) => {
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
-app.use('/api/v1/categories', categoryRoutes);
 app.use('/api/v1/settings', settingsRoutes);
 app.use('/api/v1/transactions', transactionRoutes);
 
@@ -74,6 +74,10 @@ const PORT = Number(process.env.PORT) || 5000;
 
 await connectDB();
 
-app.listen(PORT, () => {
-  console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+  });
+}
+
+export default app;

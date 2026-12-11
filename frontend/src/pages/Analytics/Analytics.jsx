@@ -2,15 +2,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { getRangeAnalytics } from '../../services/analyticsService.js';
 import { vibrate } from '../../ui/haptics.js';
+import { getCategory } from '../../ui/categories.js';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Analytics.css';
 
 const RANGE_ORDER = ['week', 'month', 'year'];
-const WEEK_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const MONTH_LABELS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-const CATEGORY_COLORS = ['#4F46E5', '#14B8A6', '#F59E0B', '#94A3B8'];
+const RANGE_PILL_SPRING = { type: 'spring', stiffness: 420, damping: 32 };
 const rangeCache = new Map();
 const pendingRanges = new Map();
 const listeners = new Set();
@@ -36,16 +35,19 @@ function dateKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function createRangeSpecs(today) {
+function createRangeSpecs(today, periodOffset = 0) {
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const weekStart = new Date(todayStart);
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  weekStart.setDate(weekStart.getDate() + periodOffset * 7);
   const weekEnd = new Date(weekStart);
   weekEnd.setDate(weekEnd.getDate() + 7);
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-  const yearStart = new Date(today.getFullYear(), 0, 1);
-  const yearEnd = new Date(today.getFullYear() + 1, 0, 1);
+  const weekLastDay = new Date(weekEnd);
+  weekLastDay.setDate(weekLastDay.getDate() - 1);
+  const monthStart = new Date(today.getFullYear(), today.getMonth() + periodOffset, 1);
+  const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
+  const yearStart = new Date(today.getFullYear() + periodOffset, 0, 1);
+  const yearEnd = new Date(yearStart.getFullYear() + 1, 0, 1);
   const tzOffset = -today.getTimezoneOffset();
 
   function spec(range, start, end, label) {
@@ -54,12 +56,15 @@ function createRangeSpecs(today) {
   }
 
   return {
-    week: spec('week', weekStart, weekEnd, 'This week'),
+    week: spec('week', weekStart, weekEnd, periodOffset === 0 ? 'This week' : [
+      weekStart.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+      weekLastDay.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    ].join(' – ')),
     month: spec('month', monthStart, monthEnd, monthStart.toLocaleDateString('en-IN', {
       month: 'long',
       year: 'numeric',
     })),
-    year: spec('year', yearStart, yearEnd, String(today.getFullYear())),
+    year: spec('year', yearStart, yearEnd, String(yearStart.getFullYear())),
   };
 }
 
@@ -111,71 +116,19 @@ export function prefetchAnalytics() {
   return loadRange(specs.month);
 }
 
-function buildBars(range, spec, daily, today) {
-  const dailyTotals = new Map(daily.map(({ date, total }) => [date, total]));
-  const monthTotals = new Map();
-  if (range === 'year') {
-    for (const { date, total } of daily) {
-      const month = date.slice(0, 7);
-      monthTotals.set(month, (monthTotals.get(month) || 0) + total);
-    }
-  }
-
-  if (range === 'week') {
-    return WEEK_LABELS.map((label, index) => {
-      const date = new Date(spec.start);
-      date.setDate(date.getDate() + index);
-      const key = dateKey(date);
-      return {
-        key,
-        date,
-        amount: dailyTotals.get(key) || 0,
-        label,
-        period: date.toLocaleDateString('en-US', { weekday: 'short' }),
-        current: key === dateKey(today),
-        future: date > new Date(today.getFullYear(), today.getMonth(), today.getDate()),
-      };
-    });
-  }
-
-  if (range === 'month') {
-    const days = new Date(spec.end.getFullYear(), spec.end.getMonth(), 0).getDate();
-    return Array.from({ length: days }, (_, index) => {
-      const date = new Date(spec.start.getFullYear(), spec.start.getMonth(), index + 1);
-      const key = dateKey(date);
-      return {
-        key,
-        date,
-        amount: dailyTotals.get(key) || 0,
-        label: [1, 8, 15, 22, 29].includes(date.getDate()) ? String(date.getDate()) : '',
-        period: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
-        current: key === dateKey(today),
-        future: date > new Date(today.getFullYear(), today.getMonth(), today.getDate()),
-      };
-    });
-  }
-
-  return MONTH_LABELS.map((label, index) => {
-    const date = new Date(spec.start.getFullYear(), index, 1);
-    const key = `${date.getFullYear()}-${String(index + 1).padStart(2, '0')}`;
-    return {
-      key,
-      date,
-      amount: monthTotals.get(key) || 0,
-      label,
-      period: date.toLocaleDateString('en-US', { month: 'short' }),
-      current: index === today.getMonth(),
-      future: index > today.getMonth(),
-    };
-  });
-}
-
 function buildCategorySegments(categories) {
-  const sorted = [...categories].sort((a, b) => b.total - a.total);
-  const segments = sorted.slice(0, 3);
-  const otherTotal = sorted.slice(3).reduce((sum, category) => sum + category.total, 0);
-  if (otherTotal > 0) segments.push({ name: 'Other', total: otherTotal });
-  return segments;
+  const totalsById = new Map();
+  for (const row of categories) {
+    const category = getCategory(row.categoryId || row.id, 'expense');
+    const previous = totalsById.get(category.id);
+    totalsById.set(category.id, {
+      ...category,
+      total: (previous?.total || 0) + row.total,
+    });
+  }
+  return [...totalsById.values()]
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 6);
 }
 
 function formatCurrency(paise) {
@@ -188,14 +141,24 @@ function formatCurrency(paise) {
 }
 
 function buildDonutPaths(segments, total) {
+  const circumference = Math.PI * 2;
+  let consumedSweep = 0;
+  const sweeps = segments.map((segment, index) => {
+    const sweep = index === segments.length - 1
+      ? circumference - consumedSweep
+      : circumference * segment.total / total;
+    consumedSweep += sweep;
+    return sweep;
+  });
+  const gaps = segments.slice(0, -1).map((segment, index) =>
+    Math.min(0.08, sweeps[index] * 0.3, sweeps[index + 1] * 0.3),
+  );
   let angle = -Math.PI / 2;
-  return segments.map((segment) => {
-    const sweep = segment.total / total * Math.PI * 2;
-    const gap = Math.min(0.15, sweep * 0.3);
-    const start = angle + gap / 2;
-    const end = angle + sweep - gap / 2;
-    angle += sweep;
-    return `M ${84 + 75 * Math.cos(start)} ${84 + 75 * Math.sin(start)} A 75 75 0 ${end - start > Math.PI ? 1 : 0} 1 ${84 + 75 * Math.cos(end)} ${84 + 75 * Math.sin(end)}`;
+  return segments.map((segment, index) => {
+    const start = angle + (index === 0 ? 0 : gaps[index - 1] / 2);
+    const end = angle + sweeps[index] - (index === segments.length - 1 ? 0 : gaps[index] / 2);
+    angle += sweeps[index];
+    return `M ${116 + 102 * Math.cos(start)} ${116 + 102 * Math.sin(start)} A 102 102 0 ${end - start > Math.PI ? 1 : 0} 1 ${116 + 102 * Math.cos(end)} ${116 + 102 * Math.sin(end)}`;
   });
 }
 
@@ -205,8 +168,8 @@ export function Analytics({ preview = false }) {
   const [today] = useState(() => new Date());
   const [drawOnMount] = useState(() => !preview && !skipNextDraw);
   const [range, setRange] = useState('month');
-  const [resolvedRange, setResolvedRange] = useState('month');
-  const [selectedBar, setSelectedBar] = useState(null);
+  const [periodOffset, setPeriodOffset] = useState(0);
+  const [resolvedSpec, setResolvedSpec] = useState(null);
   const [rangeError, setRangeError] = useState('');
   const [pinchHintHidden, setPinchHintHidden] = useState(() => {
     try {
@@ -216,13 +179,14 @@ export function Analytics({ preview = false }) {
     }
   });
   const rangeRef = useRef('month');
-  const pointerPositions = useRef(new Map());
+  const pointers = useRef(new Map());
   const pinchStartDistance = useRef(null);
-  const pinchTriggered = useRef(false);
+  const pinchHandled = useRef(false);
   const wheelCooldown = useRef(0);
-  const rangeSpecs = useMemo(() => createRangeSpecs(today), [today]);
-  const displayRange = getCachedRange(rangeSpecs[range]) ? range : resolvedRange;
-  const displaySpec = rangeSpecs[displayRange];
+  const rangeSpecs = useMemo(() => createRangeSpecs(today, periodOffset), [today, periodOffset]);
+  const requestedSpec = rangeSpecs[range];
+  const displaySpec = getCachedRange(requestedSpec) ? requestedSpec : resolvedSpec || requestedSpec;
+  const displayRange = displaySpec.range;
   const displayEntry = getCachedRange(displaySpec);
   const data = displayEntry?.data || null;
   const { gestureProps, contentStyle, overlay } = useSwipeUp(
@@ -245,12 +209,12 @@ export function Analytics({ preview = false }) {
     rangeRef.current = range;
     const spec = rangeSpecs[range];
     loadRange(spec).then(() => {
-      if (rangeRef.current === range) {
-        setResolvedRange(range);
+      if (rangeRef.current === range && rangeSpecs[range].key === spec.key) {
+        setResolvedSpec(spec);
         setRangeError('');
       }
     }).catch((error) => {
-      if (rangeRef.current === range) {
+      if (rangeRef.current === range && rangeSpecs[range].key === spec.key) {
         setRangeError(error.message || 'Could not load analytics');
       }
     });
@@ -258,11 +222,10 @@ export function Analytics({ preview = false }) {
 
   const categories = data?.categories || [];
   const segments = buildCategorySegments(categories);
+  const positiveSegments = segments.filter((segment) => segment.total > 0);
   const total = (data?.daily || []).reduce((sum, day) => sum + day.total, 0);
-  const paths = total > 0 ? buildDonutPaths(segments, total) : [];
-  const bars = data ? buildBars(displayRange, displaySpec, data.daily, today) : [];
-  const maxAmount = Math.max(0, ...bars.map((bar) => bar.amount));
-  const selected = bars.find((bar) => bar.key === selectedBar);
+  const paths = total > 0 && positiveSegments.length > 1
+    ? buildDonutPaths(positiveSegments, total) : [];
   const isEmpty = Boolean(data && total === 0);
   const currency = formatCurrency(total);
 
@@ -270,7 +233,7 @@ export function Analytics({ preview = false }) {
     if (nextRange === rangeRef.current) return;
     rangeRef.current = nextRange;
     setRange(nextRange);
-    setSelectedBar(null);
+    setPeriodOffset(0);
     setRangeError('');
   }
 
@@ -280,8 +243,13 @@ export function Analytics({ preview = false }) {
     try {
       localStorage.setItem('analytics-pinch-hint', 'hidden');
     } catch {
-      // The hint still stays hidden for this session.
+      // Keep the hint hidden for the current page session.
     }
+  }
+
+  function changePeriod(direction) {
+    setPeriodOffset((current) => direction > 0 && current >= 0 ? current : current + direction);
+    setRangeError('');
   }
 
   function changeRangeByStep(direction) {
@@ -290,50 +258,48 @@ export function Analytics({ preview = false }) {
     if (nextIndex < 0 || nextIndex >= RANGE_ORDER.length) return false;
     selectRange(RANGE_ORDER[nextIndex]);
     vibrate(10);
-    hidePinchHint();
     return true;
   }
 
-  function pointerDown(event) {
-    const pointers = pointerPositions.current;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pointers.size === 2) {
-      const [first, second] = [...pointers.values()];
+  function onPointerDown(event) {
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size === 2) {
+      const [first, second] = [...pointers.current.values()];
       pinchStartDistance.current = Math.hypot(first.x - second.x, first.y - second.y);
-      pinchTriggered.current = false;
-    } else if (pointers.size > 2) {
+      pinchHandled.current = false;
+    } else if (pointers.current.size > 2) {
       pinchStartDistance.current = null;
-      pinchTriggered.current = true;
+      pinchHandled.current = true;
     }
   }
 
-  function pointerMove(event) {
-    const pointers = pointerPositions.current;
-    if (!pointers.has(event.pointerId)) return;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pointers.size !== 2 || !pinchStartDistance.current || pinchTriggered.current) return;
-    const [first, second] = [...pointers.values()];
+  function onPointerMove(event) {
+    const active = pointers.current;
+    if (!active.has(event.pointerId)) return;
+    active.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (active.size !== 2 || !pinchStartDistance.current || pinchHandled.current) return;
+    const [first, second] = [...active.values()];
     const ratio = Math.hypot(first.x - second.x, first.y - second.y) / pinchStartDistance.current;
     if (ratio < 0.8 || ratio > 1.25) {
-      pinchTriggered.current = true;
-      changeRangeByStep(ratio < 0.8 ? 'out' : 'in');
+      pinchHandled.current = true;
+      if (changeRangeByStep(ratio < 0.8 ? 'out' : 'in')) hidePinchHint();
     }
   }
 
-  function pointerUp(event) {
-    const pointers = pointerPositions.current;
-    pointers.delete(event.pointerId);
-    if (pointers.size === 2) {
-      const [first, second] = [...pointers.values()];
+  function onPointerUp(event) {
+    const active = pointers.current;
+    active.delete(event.pointerId);
+    if (active.size === 2) {
+      const [first, second] = [...active.values()];
       pinchStartDistance.current = Math.hypot(first.x - second.x, first.y - second.y);
-      pinchTriggered.current = false;
+      pinchHandled.current = false;
     } else {
       pinchStartDistance.current = null;
-      pinchTriggered.current = false;
+      pinchHandled.current = false;
     }
   }
 
-  function handleWheel(event) {
+  function onWheel(event) {
     if (!event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
     const now = Date.now();
@@ -342,37 +308,73 @@ export function Analytics({ preview = false }) {
     changeRangeByStep(event.deltaY > 0 ? 'out' : 'in');
   }
 
-  function handleClick(event) {
-    if (!event.target.closest('.analytics-bar')) setSelectedBar(null);
-  }
-
-  const rangeGestureProps = preview ? {} : {
+  const gesturePropsWithPinch = preview ? {} : {
     onPointerDownCapture: (event) => {
-      pointerDown(event);
+      onPointerDown(event);
       gestureProps.onPointerDownCapture(event);
     },
-    onPointerMove: pointerMove,
+    onPointerMove,
     onPointerUpCapture: (event) => {
-      pointerUp(event);
+      onPointerUp(event);
       gestureProps.onPointerUpCapture(event);
     },
     onPointerCancelCapture: (event) => {
-      pointerUp(event);
+      onPointerUp(event);
       gestureProps.onPointerCancelCapture(event);
     },
-    onWheel: handleWheel,
+    onWheel,
   };
 
   return (
     <motion.main
       className="analytics-page"
       {...(preview ? {} : gestureProps)}
-      {...rangeGestureProps}
-      onClick={handleClick}
+      {...gesturePropsWithPinch}
     >
       <motion.div className="analytics-content" style={contentStyle}>
         <header className="analytics-header">
           <h1>Analytics</h1>
+        </header>
+
+        <nav className="analytics-range-selector" aria-label="Analytics range">
+          <motion.div
+            className="analytics-range-track"
+            animate={{ x: `${RANGE_ORDER.indexOf(range) * 100}%` }}
+            transition={reduceMotion ? { duration: 0 } : RANGE_PILL_SPRING}
+            aria-hidden="true"
+          >
+            <motion.span
+              key={range}
+              className="analytics-range-pill"
+              initial={reduceMotion ? { opacity: 0 } : { scaleX: 1, scaleY: 1 }}
+              animate={reduceMotion
+                ? { opacity: 1 }
+                : { scaleX: [1, 1.18, 0.94, 1], scaleY: [1, 0.86, 1.04, 1] }}
+              transition={{ duration: reduceMotion ? 0.15 : 0.35, ease: 'easeOut' }}
+            />
+          </motion.div>
+          {RANGE_ORDER.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={range === option}
+              className={range === option ? 'analytics-range-active' : ''}
+              onClick={() => selectRange(option)}
+            >
+              {option[0].toUpperCase() + option.slice(1)}
+            </button>
+          ))}
+        </nav>
+
+        <div className="analytics-period">
+          <button
+            className="analytics-period-arrow"
+            type="button"
+            aria-label={`Previous ${range}`}
+            onClick={() => changePeriod(-1)}
+          >
+            ‹
+          </button>
           <AnimatePresence mode="wait" initial={false}>
             <motion.p
               key={displaySpec.key}
@@ -384,7 +386,16 @@ export function Analytics({ preview = false }) {
               {displaySpec.label}
             </motion.p>
           </AnimatePresence>
-        </header>
+          <button
+            className="analytics-period-arrow"
+            type="button"
+            aria-label={`Next ${range}`}
+            onClick={() => changePeriod(1)}
+            disabled={periodOffset >= 0}
+          >
+            ›
+          </button>
+        </div>
 
         <section className="analytics-overview">
           <AnimatePresence mode="wait" initial={false}>
@@ -398,16 +409,31 @@ export function Analytics({ preview = false }) {
                 transition={{ duration: 0.25 }}
               >
                 <div className="analytics-donut" role="img" aria-label={`${currency} spent ${displayRange}`}>
-                  <svg viewBox="0 0 168 168" aria-hidden="true">
+                  <svg viewBox="0 0 232 232" aria-hidden="true">
                     {total === 0 ? (
-                      <circle cx="84" cy="84" r="75" fill="none" stroke="#E2E8F0" strokeWidth="10" />
-                    ) : segments.map((segment, index) => (
+                      <circle cx="116" cy="116" r="102" fill="none" stroke="#CBD5E1" strokeWidth="26" />
+                    ) : positiveSegments.length === 1 ? (
+                      <motion.circle
+                        key={positiveSegments[0].id}
+                        cx="116"
+                        cy="116"
+                        r="102"
+                        fill="none"
+                        stroke={positiveSegments[0].color}
+                        strokeWidth="26"
+                        strokeLinecap="butt"
+                        pathLength="1"
+                        initial={drawOnMount && !reduceMotion ? { pathLength: 0 } : false}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    ) : positiveSegments.map((segment, index) => (
                       <motion.path
-                        key={segment.name}
+                        key={segment.id}
                         d={paths[index]}
                         fill="none"
-                        stroke={CATEGORY_COLORS[index]}
-                        strokeWidth="10"
+                        stroke={segment.color}
+                        strokeWidth="26"
                         strokeLinecap="round"
                         initial={drawOnMount && !reduceMotion ? { pathLength: 0 } : false}
                         animate={{ pathLength: 1 }}
@@ -416,7 +442,7 @@ export function Analytics({ preview = false }) {
                     ))}
                   </svg>
                   <div className="analytics-donut-label">
-                    <strong style={{ fontSize: currency.length > 10 ? 18 : 24 }}>{currency}</strong>
+                    <strong style={{ fontSize: currency.length > 11 ? 24 : 30 }}>{currency}</strong>
                     <span>spent</span>
                   </div>
                 </div>
@@ -424,14 +450,17 @@ export function Analytics({ preview = false }) {
                 <div className="analytics-categories">
                   {isEmpty ? (
                     <p className="analytics-empty">Nothing spent this {displayRange}.</p>
-                  ) : segments.map((segment, index) => (
-                    <div className="analytics-category" key={segment.name}>
+                  ) : segments.map((segment) => (
+                    <div className="analytics-category" key={segment.id}>
                       <span
                         className="analytics-dot"
-                        style={{ background: CATEGORY_COLORS[index] }}
+                        style={{ background: segment.color }}
                         aria-hidden="true"
                       />
-                      <span className="analytics-category-name">{segment.name}</span>
+                      <span className="analytics-category-name">{segment.label}</span>
+                      <span className="analytics-category-percent">
+                        {total > 0 ? `${Math.round((segment.total / total) * 100)}%` : '0%'}
+                      </span>
                       <span>{formatCurrency(segment.total)}</span>
                     </div>
                   ))}
@@ -441,81 +470,7 @@ export function Analytics({ preview = false }) {
           </AnimatePresence>
         </section>
 
-        <section className="analytics-chart" aria-label={`${displayRange} spending chart`}>
-          <p className="analytics-selected-period" aria-live="polite">
-            {selected ? `${selected.period} · ${formatCurrency(selected.amount)}` : ''}
-          </p>
-          <div className="analytics-chart-frame">
-            <div className="analytics-chart-baseline" />
-            <AnimatePresence mode="wait" initial={false}>
-              {data && (
-                <motion.div
-                  className="analytics-chart-bars"
-                  key={displaySpec.key}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                >
-                  {bars.map((bar, index) => {
-                    const isSelected = selectedBar === bar.key;
-                    const emptyStub = total === 0;
-                    const isStub = emptyStub || (bar.future && !isSelected);
-                    const height = isStub ? 2 : maxAmount
-                      ? Math.max(2, Math.round((bar.amount / maxAmount) * 102))
-                      : 2;
-                    const isSolid = !emptyStub && (isSelected || (!isStub && bar.current));
-                    return (
-                      <div className="analytics-bar-slot" key={bar.key}>
-                        <motion.button
-                          className="analytics-bar"
-                          type="button"
-                          aria-label={`${bar.period}, ${formatCurrency(bar.amount)}`}
-                          aria-pressed={selectedBar === bar.key}
-                          style={{
-                            height,
-                            backgroundColor: isStub ? '#E2E8F0' : isSolid ? '#4F46E5' : '#C7D2FE',
-                          }}
-                          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scaleY: 0 }}
-                          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scaleY: 1 }}
-                          transition={{
-                            duration: reduceMotion ? 0.15 : 0.35,
-                            delay: reduceMotion ? 0 : Math.min(index * 0.007, 0.2),
-                            ease: [0.22, 1, 0.36, 1],
-                          }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelectedBar((current) => current === bar.key ? null : bar.key);
-                          }}
-                        />
-                        <span className="analytics-bar-label">{bar.label}</span>
-                      </div>
-                    );
-                  })}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </section>
-
-        <nav className="analytics-range-selector" aria-label="Analytics range">
-          {RANGE_ORDER.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={range === option}
-              className={range === option ? 'analytics-range-active' : ''}
-              onClick={() => selectRange(option)}
-            >
-              {option[0].toUpperCase() + option.slice(1)}
-            </button>
-          ))}
-        </nav>
-        <p
-          className={`analytics-pinch-hint${pinchHintHidden ? ' analytics-pinch-hint-hidden' : ''}`}
-          aria-hidden={pinchHintHidden || undefined}
-        >
-          Pinch to change range
-        </p>
+        {!pinchHintHidden && <p className="analytics-pinch-hint">Pinch to change range</p>}
         {rangeError && <p className="analytics-error" role="alert">{rangeError}</p>}
       </motion.div>
       {overlay}

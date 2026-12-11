@@ -37,7 +37,6 @@ Home is the center. Swipes connect Home, Transactions, Analytics and Add through
 Other gestures:
 - **Tap amount:** cycle view (spent, left, today). Remember the last choice.
 - **Long-press amount:** privacy blur.
-- **Pinch (Analytics chart only):** zoom between week, month and year. Spread zooms in, pinch zooms out.
 - **Tap does not navigate anywhere.** Navigation is swipe-only.
 
 Discoverability: faint edge handles (tiny pills) on swipeable edges that fade after a few seconds. No nav bar means these are the only hint.
@@ -53,12 +52,12 @@ Discoverability: faint edge handles (tiny pills) on swipeable edges that fade af
 | text-primary-dark | `#0B1220` | Text on light screens |
 | text-primary-light | `#FFFFFF` | Amount on Home |
 | text-muted-1 | `#94A3B8` | "You've spent" |
-| text-muted-2 | `#64748B` | "₹7,600 in hand" |
+| text-muted-2 | `#64748B` | "₹7,600 in hand"; positive month income follows in green |
 | accent | `#4F46E5` | Selection, current period |
 | chart-teal | `#14B8A6` | Chart segment |
 | chart-amber | `#F59E0B` | Chart segment |
 | chart-slate | `#94A3B8` | Chart segment |
-| income-accent | green (TBD) | Add screen, income mode |
+| income-accent | `#10B981` | Add screen, income mode, and positive month income |
 
 ### Typography
 Modern geometric sans-serif (Inter or Plus Jakarta Sans).
@@ -79,7 +78,7 @@ Modern geometric sans-serif (Inter or Plus Jakarta Sans).
 Centered, three lines:
 1. "You've spent" (small, muted)
 2. "₹12,400" (large, white, dominant)
-3. "₹7,600 in hand" (small, muted)
+3. "₹7,600 in hand · +₹150 this month" (small, muted; hide the month income when zero)
 
 Additions, all quiet:
 - Tiny month label at top center
@@ -107,12 +106,10 @@ Do not add: progress bars, rings, charts, or a recent transactions list.
 - Expenses are allowed with no income logged
 
 ### 5.4 Analytics
-- Title and active Week, Month or Year label
-- Thin-stroke donut with total in the center
-- Category rows with colored dot, name, amount, hairline dividers
-- Spending bar chart, current period in solid indigo
-- Pinch to change range; tap the Week, Month or Year label as a fallback
-- Donut, category rows and bars update to match the selected range
+- Bold title, segmented Week / Month / Year control, and centered period label
+- Large multicolor donut with a prominent total, followed by compact category rows with percentages and amounts
+- Chevron buttons browse the selected range's previous and current periods
+- Tap the animated range labels or pinch to change Week / Month / Year
 
 ### 5.5 Settings / Backgrounds
 - Background grid (3x2), selected one has an indigo ring
@@ -208,7 +205,7 @@ Values above are starting points to tune.
 | 2. Navigation | Four liquid swipes, haptics, spring-back, edge hints |
 | 3. Home | Three-line layout, tap cycle, privacy blur, status line |
 | 4. Judge | Moods, triggers, copy, tone setting |
-| 5. Insights | Analytics, pinch zoom, recurring detection |
+| 5. Insights | Analytics, date ranges, recurring detection |
 | 6. Smart capture | Type-to-add, voice, notification auto-capture, widget, shortcut |
 | 7. Personalization | Backgrounds, currency, judge voice |
 | 8. Virality | Monthly title, grade, share card |
@@ -224,9 +221,9 @@ Release order:
 
 ## 9. Onboarding
 
-First login asks "How much do you have right now?" and saves the current opening balance. "Skip for now" saves zero and completes onboarding.
+First login asks "How much do you have right now?" and saves a positive amount as an "Opening balance" income transaction marked initial. Zero or "Skip for now" creates no transaction. Existing opening balances migrate once to a backdated initial transaction, then the legacy field is removed.
 
-Remaining balance = opening balance + all income - all expenses, across all transactions. Home's Left view shows this balance "in hand".
+Home's Left view is all income (including the initial transaction) minus all expenses. The initial transaction is excluded from income analytics, comparisons, and transaction statistics.
 
 ## 10. Technical notes
 

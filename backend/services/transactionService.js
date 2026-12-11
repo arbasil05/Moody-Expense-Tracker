@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
-import Category from '../models/Category.js';
 import Transaction from '../models/Transaction.js';
+import { CATEGORY_BY_ID } from '../config/categories.js';
+import { getPaymentMethod } from '../config/paymentMethods.js';
 import { AppError } from './authService.js';
 
 function assertValidObjectId(id, label = 'Transaction ID') {
@@ -21,29 +22,31 @@ function sanitizeTransaction(doc) {
     categoryId: doc.categoryId.toString(),
     description: doc.description,
     date: doc.date,
-    paymentMethod: doc.paymentMethod,
+    paymentMethod: getPaymentMethod(doc.paymentMethod)?.id ?? null,
     notes: doc.notes,
     clientId: doc.clientId,
+    isInitial: doc.isInitial === true,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
 }
 
-async function assertValidCategoryForTransaction(userId, categoryId, transactionType) {
-  assertValidObjectId(categoryId, 'Category ID');
-  const category = await Category.findOne({ _id: categoryId, userId });
+function assertValidCategoryForTransaction(categoryId, transactionType, isInitial = false) {
+  const category = CATEGORY_BY_ID.get(categoryId);
   if (!category) {
-    throw new AppError(404, 'Category not found');
+    throw new AppError(400, `Unknown category "${categoryId}"`);
   }
-  if (category.isArchived) {
-    throw new AppError(400, 'Cannot use an archived category');
+  if (category.id === 'opening_balance') {
+    if (isInitial && transactionType === 'income') return category;
+    throw new AppError(400, 'Opening balance is reserved for initial income transactions');
   }
-  if (category.type !== transactionType) {
+  if (isInitial || category.type !== transactionType) {
     throw new AppError(
       400,
-      `Category type "${category.type}" does not match transaction type "${transactionType}"`
+      `Category "${category.label}" is not valid for ${transactionType} transactions`,
     );
   }
+  return category;
 }
 
 /**
@@ -51,7 +54,7 @@ async function assertValidCategoryForTransaction(userId, categoryId, transaction
  * Prevents duplicate transactions using clientId.
  */
 export async function createTransaction(userId, data) {
-  await assertValidCategoryForTransaction(userId, data.categoryId, data.type);
+  assertValidCategoryForTransaction(data.categoryId, data.type, data.isInitial === true);
 
   const existing = await Transaction.findOne({ userId, clientId: data.clientId });
   if (existing) {
@@ -79,6 +82,7 @@ export async function getTransactions(userId, query) {
     startDate,
     endDate,
     search,
+    isInitial,
     sortBy = 'date',
     sortOrder = 'desc',
   } = query;
@@ -90,12 +94,20 @@ export async function getTransactions(userId, query) {
   }
 
   if (categoryId) {
-    assertValidObjectId(categoryId, 'Category ID');
+    const category = CATEGORY_BY_ID.get(categoryId);
+    if (!category) throw new AppError(400, `Unknown category "${categoryId}"`);
+    if (type && category.type !== 'system' && category.type !== type) {
+      throw new AppError(400, `Category "${category.label}" is not valid for ${type} transactions`);
+    }
     filter.categoryId = categoryId;
   }
 
   if (paymentMethod) {
     filter.paymentMethod = paymentMethod;
+  }
+
+  if (isInitial === 'true' || isInitial === true) {
+    filter.isInitial = true;
   }
 
   if (startDate || endDate) {
@@ -160,15 +172,37 @@ export async function getTransactionById(userId, id) {
 export async function updateTransaction(userId, id, data) {
   assertValidObjectId(id);
 
+  if (data.type !== undefined && !['income', 'expense'].includes(data.type)) {
+    throw new AppError(400, 'Type must be either income or expense');
+  }
+  if (data.amount !== undefined &&
+    (!Number.isSafeInteger(data.amount) || data.amount <= 0)) {
+    throw new AppError(400, 'Amount must be a positive integer in paise');
+  }
+  if (data.description !== undefined &&
+    (typeof data.description !== 'string' || !data.description.trim() || data.description.length > 100)) {
+    throw new AppError(400, 'Description must be between 1 and 100 characters');
+  }
+  if (data.notes !== undefined &&
+    (typeof data.notes !== 'string' || data.notes.length > 100)) {
+    throw new AppError(400, 'Notes must be at most 100 characters');
+  }
+  if (data.paymentMethod !== undefined && !getPaymentMethod(data.paymentMethod)) {
+    throw new AppError(400, 'Payment method must be upi, card, or cash');
+  }
+
   const existing = await Transaction.findOne({ _id: id, userId, deletedAt: null });
   if (!existing) {
     throw new AppError(404, 'Transaction not found');
+  }
+  if (existing.isInitial && Object.keys(data).some((field) => field !== 'amount')) {
+    throw new AppError(400, 'Only the amount of an opening balance transaction can be updated');
   }
 
   if (data.categoryId !== undefined || data.type !== undefined) {
     const targetCategoryId = data.categoryId ?? existing.categoryId.toString();
     const targetType = data.type ?? existing.type;
-    await assertValidCategoryForTransaction(userId, targetCategoryId, targetType);
+    assertValidCategoryForTransaction(targetCategoryId, targetType, existing.isInitial === true);
   }
 
   const transaction = await Transaction.findOneAndUpdate(
@@ -185,6 +219,14 @@ export async function updateTransaction(userId, id, data) {
  */
 export async function deleteTransaction(userId, id) {
   assertValidObjectId(id);
+
+  const existing = await Transaction.findOne({ _id: id, userId, deletedAt: null });
+  if (!existing) {
+    throw new AppError(404, 'Transaction not found');
+  }
+  if (existing.isInitial) {
+    throw new AppError(403, 'Opening balance transactions cannot be deleted');
+  }
 
   const transaction = await Transaction.findOneAndUpdate(
     { _id: id, userId, deletedAt: null },
