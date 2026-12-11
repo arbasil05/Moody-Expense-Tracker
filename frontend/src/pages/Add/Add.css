@@ -1,0 +1,120 @@
+.add-page {
+  touch-action: none;
+  overscroll-behavior: none;
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+  background: #f8fafc;
+  color: #0b1220;
+  font-family: var(--sans);
+}
+
+.add-content {
+  width: min(100%, 440px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.add-toggle {
+  display: flex;
+  width: fit-content;
+  align-self: center;
+  padding: 2px;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+}
+
+.add-toggle button,
+.add-categories button {
+  border: 0;
+  background: transparent;
+  color: #0b1220;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.add-toggle button {
+  min-width: 90px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+
+.add-toggle button.selected,
+.add-categories button.selected,
+.add-save {
+  background: #0b1a39;
+  color: #fff;
+}
+
+.add-amount {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  margin: 56px 0 42px;
+  font-size: 56px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.add-cursor {
+  width: 2px;
+  height: 1em;
+  margin-left: 8px;
+  background: #0b1220;
+}
+
+.add-categories {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.add-categories button {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  font-size: 13px;
+}
+
+.add-categories button.selected {
+  border-color: #0b1a39;
+}
+
+.add-note {
+  width: 100%;
+  margin-top: 32px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid #94a3b8;
+  outline: none;
+  background: transparent;
+  color: #0b1220;
+  font: inherit;
+  font-size: 15px;
+}
+
+.add-note::placeholder {
+  color: #64748b;
+}
+
+.add-save {
+  width: 100%;
+  margin-top: 64px;
+  padding: 12px;
+  border: 0;
+  border-radius: 24px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
