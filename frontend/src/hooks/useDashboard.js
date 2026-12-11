@@ -4,6 +4,14 @@ import { getCategoryBreakdown, getOverview } from '../services/analyticsService.
 const DEFAULT_MONTHLY_LIMIT_PAISE = 2500000; // ₹25,000
 let dashboardCache = null;
 
+export async function refreshHomeOverview() {
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+  const overview = await getOverview({ month, year });
+  dashboardCache = { month, year, overview, breakdown: dashboardCache?.breakdown || [] };
+}
+
 export function formatInrFromPaise(paise) {
   const rupees = Math.round((Number(paise) || 0) / 100);
   return new Intl.NumberFormat('en-IN', {
@@ -48,6 +56,7 @@ export function useDashboard(initialDate = new Date(), preview = false) {
 
   const totalSpent = overview?.totalExpenses ?? 0;
   const todaySpent = overview?.todaySpent ?? 0;
+  const balance = overview?.balance ?? 0;
   const monthlyLimit = DEFAULT_MONTHLY_LIMIT_PAISE;
   const spentPercentage =
     monthlyLimit > 0 ? Math.min(100, Math.round((totalSpent / monthlyLimit) * 100)) : 0;
@@ -60,6 +69,7 @@ export function useDashboard(initialDate = new Date(), preview = false) {
     setYear,
     totalSpent,
     todaySpent,
+    balance,
     monthlyLimit,
     spentPercentage,
     breakdown,

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
+import User from '../models/User.js';
 import { AppError } from './authService.js';
 
 const getTimezone = () => process.env.REPORTING_TIMEZONE || 'Asia/Kolkata';
@@ -154,13 +155,21 @@ export async function getOverview(userId, query) {
     };
   };
 
-  const [current, previous, todayResult] = await Promise.all([
+  const [current, previous, todayResult, allTime, user] = await Promise.all([
     aggregatePeriod(start, end),
     aggregatePeriod(prevStart, prevEnd),
     Transaction.aggregate([
       { $match: buildBaseMatch(userId, todayStart, todayEnd, 'expense') },
       { $group: { _id: null, amount: { $sum: '$amount' } } },
     ]),
+    Transaction.aggregate([
+      { $match: { userId: toObjectId(userId), deletedAt: null } },
+      { $group: {
+        _id: null,
+        net: { $sum: { $cond: [{ $eq: ['$type', 'income'] }, '$amount', { $multiply: ['$amount', -1] }] } },
+      } },
+    ]),
+    User.findById(userId).select('openingBalance').lean(),
   ]);
 
   return {
@@ -168,6 +177,8 @@ export async function getOverview(userId, query) {
     totalIncome: current.totalIncome,
     totalExpenses: current.totalExpenses,
     todaySpent: todayResult[0]?.amount || 0,
+    // Opening balance is entered in rupees; transaction amounts are stored in paise.
+    balance: Math.round((user?.openingBalance ?? 0) * 100) + (allTime[0]?.net ?? 0),
     netBalance: current.netBalance,
     transactionCount: current.transactionCount,
     averageDailySpending: Math.round(current.totalExpenses / days),

@@ -23,6 +23,7 @@
 }
 
 .add-toggle {
+  position: relative;
   display: flex;
   width: fit-content;
   align-self: center;
@@ -42,24 +43,72 @@
 }
 
 .add-toggle button {
+  position: relative;
+  z-index: 1;
+  transition: color 0.2s;
   min-width: 90px;
   padding: 6px 14px;
   border-radius: 20px;
   font-size: 14px;
 }
 
-.add-toggle button.selected,
-.add-categories button.selected,
 .add-save {
   background: #0b1a39;
   color: #fff;
 }
 
+.add-toggle button.selected {
+  color: #fff;
+}
+
+.add-toggle-track {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 2);
+  pointer-events: none;
+}
+
+.add-toggle-pill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 20px;
+  background: #0b1a39;
+  transform-origin: center;
+}
+
+.add-save-content {
+  width: min(100%, 440px);
+}
+
+.add-field-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #b45353;
+}
+
+.add-amount + .add-field-error {
+  margin-top: -36px;
+  margin-bottom: 16px;
+  text-align: center;
+}
+
+.add-save-reveal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
 .add-amount {
+  position: relative;
   align-self: center;
   display: flex;
   align-items: center;
-  margin: 56px 0 42px;
+  margin: 56px 0 48px;
+  white-space: nowrap;
   font-size: 56px;
   line-height: 1;
   font-weight: 700;
@@ -75,20 +124,104 @@
 
 .add-categories {
   display: flex;
-  justify-content: space-between;
-  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  padding-block: 4px;
+  cursor: grab;
 }
 
-.add-categories button {
+.add-categories::-webkit-scrollbar {
+  display: none;
+}
+
+.add-category-set {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.add-category-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.add-category-editor input {
+  flex: 1;
   min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 20px;
+  border: 0;
+  border-bottom: 1px solid #94a3b8;
+  border-radius: 0;
+  padding: 8px 0;
+  background: transparent;
+  color: #0b1220;
+  font: inherit;
+  font-size: 16px;
+}
+
+.add-category-editor button {
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  color: #0b1220;
+  font: inherit;
   font-size: 13px;
 }
 
+.add-category-editor .add-field-error {
+  flex-basis: 100%;
+}
+
+.add-categories button {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  font-size: 13px;
+  transition: color 0.2s;
+}
+
 .add-categories button.selected {
-  border-color: #0b1a39;
+  color: #fff;
+}
+
+.add-category-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.add-category-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: #0b1a39;
+  transform-origin: center;
+}
+
+.add-category-label {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 340px) {
+  .add-categories button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
 }
 
 .add-note {
@@ -108,9 +241,39 @@
   color: #64748b;
 }
 
-.add-save {
+.add-amount-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  margin-top: 64px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  opacity: 0;
+  font-size: 16px;
+}
+
+.add-category-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+@keyframes add-cursor-blink {
+  50% { opacity: 0; }
+}
+
+.add-cursor {
+  animation: add-cursor-blink 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-cursor { animation: none; }
+}
+
+.add-save {
+  background: #0b1220;
+  width: 100%;
+  margin-top: 48px;
   padding: 12px;
   border: 0;
   border-radius: 24px;

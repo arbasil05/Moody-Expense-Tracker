@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
-import { animate, motion } from 'motion/react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { DashboardHeader } from '../../components/home/DashboardHeader.jsx';
 import { SpendingOverview } from '../../components/home/SpendingOverview.jsx';
 import { useDashboard } from '../../hooks/useDashboard.js';
 import { Add } from '../Add/Add.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
+import { swipeRoutes } from '../../nav/swipeRoutes.js';
+import { Transactions, invalidateTransactions, prefetchTransactions } from '../Transactions/Transactions.jsx';
+import { Analytics, invalidateAnalytics, prefetchAnalytics, markAnalyticsRevealed } from '../Analytics/Analytics.jsx';
 import './Home.css';
 
-export function Home({ preview = false }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { month, year, currentDay, totalSpent, todaySpent, monthlyLimit, isLoading } =
+export function Home({ preview = false, textStyle }) {
+  const { totalSpent, todaySpent, balance, monthlyLimit, isLoading } =
     useDashboard(undefined, preview);
   const [view, setView] = useState(() => {
     try {
@@ -21,10 +21,36 @@ export function Home({ preview = false }) {
       return 'spent';
     }
   });
-  const { progress, movedRef, isAnimatingRef, contentStyle, gestureProps, overlay } = useSwipeUp(
-    '/add', preview ? null : <Add preview />,
-    { initialProgress: !preview && location.state?.from === 'add' ? 1 : 0 },
+  const { movedRef, isAnimatingRef, contentStyle, gestureProps, overlay } = useSwipeUp(
+    swipeRoutes['/'], preview ? {} : {
+      '/add': <Add preview />,
+      '/transactions': <Transactions preview />,
+      '/analytics': <Analytics preview />,
+    },
+    {
+      onCommit: (direction) => {
+        if (direction === 'right') markAnalyticsRevealed();
+      },
+    },
   );
+
+  useEffect(() => {
+    if (preview) return;
+    // Every Home entry, including after Save, refreshes the list before the next reveal.
+    invalidateTransactions();
+    prefetchTransactions().catch(() => {
+      // Keep the cached list when the backend is unavailable.
+    });
+  }, [preview]);
+
+  useEffect(() => {
+    if (preview) return;
+    // Save returns here, so every Home entry refreshes the monthly breakdown.
+    invalidateAnalytics();
+    prefetchAnalytics().catch(() => {
+      // Keep the cached analytics when the backend is unavailable.
+    });
+  }, [preview]);
 
   useEffect(() => {
     if (preview) return;
@@ -34,25 +60,6 @@ export function Home({ preview = false }) {
       // Storage can be unavailable in private browsing.
     }
   }, [preview, view]);
-
-  const isLeapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, isLeapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][
-    month - 1
-  ];
-  const remainingDays = daysInMonth - currentDay + 1;
-  const left = monthlyLimit - totalSpent;
-  const perDayLeft = left / remainingDays;
-
-  useEffect(() => {
-    if (preview || location.state?.from !== 'add') return;
-    progress.set(1);
-    isAnimatingRef.current = true;
-    animate(progress, 0, {
-      type: 'spring', stiffness: 300, damping: 32,
-      onComplete: () => { isAnimatingRef.current = false; },
-    });
-    navigate('/', { replace: true, state: null });
-  }, [location.state, navigate, progress, preview, isAnimatingRef]);
 
   function cycleView(event) {
     if (movedRef.current || isAnimatingRef.current) return;
@@ -77,15 +84,16 @@ export function Home({ preview = false }) {
       <motion.main className="home-main" style={contentStyle}>
         <div className="home-content">
           <DashboardHeader />
+          <motion.div style={{ display: 'flex', flex: 1, flexDirection: 'column', ...textStyle }}>
           <SpendingOverview
             totalSpent={totalSpent}
             todaySpent={todaySpent}
-            left={left}
-            perDayLeft={perDayLeft}
+            left={balance}
             monthlyLimit={monthlyLimit}
             isLoading={isLoading}
             view={view}
           />
+          </motion.div>
         </div>
       </motion.main>
       {overlay}

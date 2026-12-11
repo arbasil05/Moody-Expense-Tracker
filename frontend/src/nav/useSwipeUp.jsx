@@ -1,30 +1,46 @@
 import { useRef } from 'react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { vibrate } from '../ui/haptics.js';
 
-export function useSwipeUp(targetPath, content, { initialProgress = 0, blockSelector, onCommit } = {}) {
+function SwipeOverlayTarget({ path, activeTarget, children }) {
+  const display = useTransform(activeTarget, (target) => target === path ? 'block' : 'none');
+  return <motion.div style={{ display }}>{children}</motion.div>;
+}
+
+export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipeUp } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const reduceMotion = useReducedMotion();
-  const progress = useMotionValue(initialProgress);
+  const progress = useMotionValue(0);
   const fingerX = useMotionValue(window.innerWidth / 2);
+  const activeDirection = useMotionValue(Object.keys(routes)[0]);
+  const activeTarget = useMotionValue(Object.values(routes)[0]);
   const direction = useRef(null);
   const wasAboveThreshold = useRef(false);
   const movedRef = useRef(false);
   const isAnimatingRef = useRef(false);
   const blockedRef = useRef(false);
+  const upEnabledRef = useRef(true);
 
   const opacity = useTransform(progress, [0, 0.25, 0.5, 0.8, 1], [1, 0.75, 0.4, 0.1, 0]);
-  const y = useTransform(progress, [0, 1], [0, reduceMotion ? 0 : -18]);
-  const clipPath = useTransform([progress, fingerX], ([amount, x]) => {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+  const x = useTransform([progress, activeDirection], ([amount, axis]) =>
+    reduceMotion ? 0 : axis === 'left' ? -18 * amount : axis === 'right' ? 18 * amount : 0);
+  const y = useTransform([progress, activeDirection], ([amount, axis]) =>
+    reduceMotion ? 0 : axis === 'up' ? -18 * amount : axis === 'down' ? 18 * amount : 0);
+  const clipPath = useTransform([progress, fingerX, activeDirection], ([amount, x, axis]) => {
+    const horizontal = axis === 'left' || axis === 'right';
+    const width = horizontal ? window.innerHeight : window.innerWidth;
+    const height = horizontal ? window.innerWidth : window.innerHeight;
     const tipY = height * (1 - amount);
     const edgeY = Math.min(height, tipY + height * 0.75 * Math.sin(Math.PI * amount) * (1 - amount));
     const halfWidth = width * Math.min(1, amount * 1.5);
     const left = Math.max(0, x - halfWidth);
     const right = Math.min(width, x + halfWidth);
-    return `path('M 0 ${height} L 0 ${edgeY} C ${left} ${edgeY}, ${x - halfWidth * 0.35} ${tipY}, ${x} ${tipY} C ${x + halfWidth * 0.35} ${tipY}, ${right} ${edgeY}, ${width} ${edgeY} L ${width} ${height} Z')`;
+    const point = (cross, main) => horizontal
+      ? `${axis === 'right' ? height - main : main} ${cross}`
+      : `${cross} ${axis === 'down' ? height - main : main}`;
+    return `path('M ${point(0, height)} L ${point(0, edgeY)} C ${point(left, edgeY)}, ${point(x - halfWidth * 0.35, tipY)}, ${point(x, tipY)} C ${point(x + halfWidth * 0.35, tipY)}, ${point(right, edgeY)}, ${point(width, edgeY)} L ${point(width, height)} Z')`;
   });
 
   function handlePan(event, info) {
@@ -32,13 +48,22 @@ export function useSwipeUp(targetPath, content, { initialProgress = 0, blockSele
     if (distance > 8) movedRef.current = true;
     if (isAnimatingRef.current || blockedRef.current) return;
     if (direction.current === null && distance > 8) {
-      direction.current = Math.abs(info.offset.y) > Math.abs(info.offset.x) && info.offset.y < 0
-        ? 'up'
-        : 'other';
+      const vertical = Math.abs(info.offset.y) > Math.abs(info.offset.x);
+      const candidate = vertical ? (info.offset.y < 0 ? 'up' : 'down')
+        : info.offset.x < 0 ? 'left' : 'right';
+      const allowed = routes[candidate] && (candidate !== 'up' || upEnabledRef.current);
+      direction.current = allowed ? candidate : 'other';
+      if (allowed) {
+        activeDirection.set(candidate);
+        activeTarget.set(routes[candidate]);
+      }
     }
-    if (direction.current !== 'up') return;
-    fingerX.set(info.point.x);
-    const next = Math.min(1, Math.max(0, -info.offset.y / (window.innerHeight * 0.7)));
+    if (direction.current === null || direction.current === 'other') return;
+    const horizontal = direction.current === 'left' || direction.current === 'right';
+    const sign = direction.current === 'right' || direction.current === 'down' ? 1 : -1;
+    fingerX.set(horizontal ? info.point.y : info.point.x);
+    const next = Math.min(1, Math.max(0, sign * (horizontal ? info.offset.x : info.offset.y) /
+      ((horizontal ? window.innerWidth : window.innerHeight) * 0.7)));
     progress.set(next);
     if (next > 0.35 && !wasAboveThreshold.current) vibrate(10);
     wasAboveThreshold.current = next > 0.35;
@@ -46,21 +71,27 @@ export function useSwipeUp(targetPath, content, { initialProgress = 0, blockSele
 
   function finishPan(event, info) {
     if (isAnimatingRef.current || blockedRef.current) return;
-    const wasUpward = direction.current === 'up';
-    const shouldCommit = wasUpward && (progress.get() > 0.35 || info.velocity.y < -500);
+    const wasUpward = direction.current !== null && direction.current !== 'other';
+    const horizontal = direction.current === 'left' || direction.current === 'right';
+    const sign = direction.current === 'right' || direction.current === 'down' ? 1 : -1;
+    const destination = routes[direction.current];
+    const committedDirection = direction.current;
+    const shouldCommit = wasUpward && (progress.get() > 0.35 ||
+      sign * (horizontal ? info.velocity.x : info.velocity.y) > 500);
     direction.current = null;
     wasAboveThreshold.current = false;
     if (!wasUpward) return;
     if (shouldCommit) {
       isAnimatingRef.current = true;
-      onCommit?.();
+      onCommit?.(committedDirection);
       animate(progress, 1, {
         duration: 0.35 + 0.45 * (1 - progress.get()),
         ease: [0.22, 1, 0.36, 1],
         onComplete: () => {
           isAnimatingRef.current = false;
           vibrate(18);
-          navigate(targetPath);
+          navigate(destination, destination === '/add' && location.pathname !== '/'
+            ? { state: { from: location.pathname } } : undefined);
         },
       });
     } else if (progress.get() > 0) {
@@ -76,12 +107,13 @@ export function useSwipeUp(targetPath, content, { initialProgress = 0, blockSele
     progress,
     movedRef,
     isAnimatingRef,
-    contentStyle: { opacity, y },
+    contentStyle: { opacity, x, y },
     gestureProps: {
       onPointerDownCapture: (event) => {
         movedRef.current = false;
         direction.current = null;
         blockedRef.current = Boolean(blockSelector && event.target.closest(blockSelector));
+        upEnabledRef.current = canSwipeUp ? canSwipeUp() : true;
       },
       onPan: handlePan,
       onPanEnd: finishPan,
@@ -92,13 +124,17 @@ export function useSwipeUp(targetPath, content, { initialProgress = 0, blockSele
         }
       },
     },
-    overlay: content ? (
+    overlay: Object.keys(previews).length ? (
       <motion.div
         aria-hidden="true"
         inert
         style={{ position: 'fixed', inset: 0, zIndex: 10, pointerEvents: 'none', clipPath }}
       >
-        {content}
+        {Object.entries(previews).map(([path, content]) => (
+          <SwipeOverlayTarget key={path} path={path} activeTarget={activeTarget}>
+            {content}
+          </SwipeOverlayTarget>
+        ))}
       </motion.div>
     ) : null,
   };

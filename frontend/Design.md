@@ -80,7 +80,6 @@ Centered, three lines:
 3. "of ₹20,000" (small, muted)
 
 Additions, all quiet:
-- Status line under line 3, e.g. "₹620/day left · 12 days to go"
 - Tiny month label at top center
 - Edge handles (fade out)
 
@@ -224,10 +223,9 @@ Release order:
 
 ## 9. Onboarding
 
-At most three screens:
-1. Monthly budget (required, with quick presets)
-2. Opening balance (optional, clear "Skip for now")
-3. Notification access (only if auto-capture is enabled, with a short explanation of what is read and that it stays on device)
+First login asks "How much do you have right now?" and saves the current opening balance. "Skip for now" saves zero and completes onboarding.
+
+Remaining balance = opening balance + all income - all expenses, across all transactions. Home's Left view shows this balance "in hand".
 
 ## 10. Technical notes
 

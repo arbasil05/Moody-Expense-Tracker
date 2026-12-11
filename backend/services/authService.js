@@ -24,6 +24,8 @@ function sanitizeUser(user) {
     id: user._id.toString(),
     name: user.name,
     email: user.email,
+    openingBalance: user.openingBalance ?? 0,
+    onboarded: user.onboarded ?? false,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
@@ -203,6 +205,16 @@ export async function getAuthenticatedUser(userId) {
   if (!user) {
     throw new AppError(404, 'User not found');
   }
+  return sanitizeUser(user);
+}
+
+export async function saveOpeningBalance(userId, openingBalance) {
+  const user = await User.findByIdAndUpdate(
+    userId,
+    { $set: { openingBalance, onboarded: true } },
+    { new: true, runValidators: true },
+  );
+  if (!user) throw new AppError(404, 'User not found');
   return sanitizeUser(user);
 }
 

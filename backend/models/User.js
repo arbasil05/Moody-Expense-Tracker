@@ -32,6 +32,20 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    openingBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 10000000,
+      validate: {
+        validator: (value) => /^\d+(\.\d{1,2})?$/.test(String(value)),
+        message: 'Opening balance must have at most two decimal places',
+      },
+    },
+    onboarded: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

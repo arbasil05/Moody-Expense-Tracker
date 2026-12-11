@@ -5,6 +5,7 @@ import {
   loginUser,
   logoutUser,
   refreshUserTokens,
+  saveOpeningBalance,
 } from '../services/authService.js';
 import {
   generateCsrfToken,
@@ -113,6 +114,15 @@ export async function me(req, res, next) {
       success: true,
       data: { user },
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function onboarding(req, res, next) {
+  try {
+    const user = await saveOpeningBalance(req.user._id, req.body.openingBalance);
+    res.status(200).json({ success: true, data: { user } });
   } catch (error) {
     next(error);
   }

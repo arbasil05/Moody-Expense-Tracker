@@ -47,3 +47,16 @@ export async function getCurrentUser() {
   const data = await response.json();
   return data?.data?.user || null;
 }
+
+export async function saveOpeningBalance(openingBalance) {
+  const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
+  const response = await fetch(`${API_BASE_URL}/auth/onboarding`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrfToken) },
+    body: JSON.stringify({ openingBalance }),
+  });
+  if (!response.ok) throw new Error('Could not save opening balance');
+  const result = await response.json();
+  return result.data.user;
+}

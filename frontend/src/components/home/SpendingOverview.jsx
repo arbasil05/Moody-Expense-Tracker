@@ -5,7 +5,6 @@ export function SpendingOverview({
   totalSpent,
   todaySpent,
   left,
-  perDayLeft,
   monthlyLimit,
   isLoading,
   view,
@@ -13,8 +12,8 @@ export function SpendingOverview({
   const reduceMotion = useReducedMotion();
   const values = {
     spent: ["You've spent", totalSpent, `of ${formatInrFromPaise(monthlyLimit)}`],
-    left: ['You have left', left, `of ${formatInrFromPaise(monthlyLimit)}`],
-    today: ["Today you've spent", todaySpent, `${formatInrFromPaise(perDayLeft)}/day left`],
+    left: [left < 0 ? "You're short by" : 'You have left', Math.abs(left), 'in hand'],
+    today: ["Today you've spent", todaySpent, null],
   };
   const [label, amount, detail] = values[view];
 
@@ -40,9 +39,11 @@ export function SpendingOverview({
         <motion.div className="spending-lines" key={view}>
           <motion.p className="spending-label" {...lineMotion(0)}>{label}</motion.p>
           <motion.div className="spending-amount" {...lineMotion(1)}>
-            {isLoading ? '—' : formatInrFromPaise(amount)}
+            {isLoading ? '—' : view === 'left'
+              ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(amount / 100)
+              : formatInrFromPaise(amount)}
           </motion.div>
-          <motion.p className="spending-limit" {...lineMotion(2)}>{detail}</motion.p>
+          {detail && <motion.p className="spending-limit" {...lineMotion(2)}>{detail}</motion.p>}
         </motion.div>
       </AnimatePresence>
     </section>

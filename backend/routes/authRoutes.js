@@ -8,6 +8,7 @@ import {
   logout,
   me,
   refresh,
+  onboarding,
 } from '../controllers/authController.js';
 import { protect, validate, verifyCsrf } from '../middleware/authMiddleware.js';
 
@@ -62,6 +63,18 @@ router.post('/login', authLimiter, validate(loginSchema), login);
 router.post('/refresh', verifyCsrf, refresh);
 router.post('/logout', verifyCsrf, logout);
 router.get('/me', protect, me);
+router.post(
+  '/onboarding',
+  protect,
+  verifyCsrf,
+  validate(z.object({
+    openingBalance: z.number().min(0).max(10000000).refine(
+      (value) => /^\d+(\.\d{1,2})?$/.test(String(value)),
+      'Opening balance must have at most two decimal places',
+    ),
+  })),
+  onboarding,
+);
 router.patch(
   '/change-password',
   protect,
