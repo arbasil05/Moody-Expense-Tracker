@@ -23,14 +23,16 @@ One-line pitch: *an expense tracker with opinions.*
 
 ## 3. Navigation model
 
-Home is the center. Each direction opens one screen through a liquid-swipe transition.
+Home is the center. Swipes connect Home, Transactions, Analytics and Add through liquid-swipe transitions.
 
-| Swipe | Gesture start | Destination | Bulge follows |
+| Page | Finger direction | Destination |
 |---|---|---|---|
-| Right to left | Right edge | Transactions | Finger Y |
-| Bottom to top | Bottom edge | Add (income/expense) | Finger X |
-| Left to right | Left edge | Analytics | Finger Y |
-| Top to bottom | Top edge | Settings / Backgrounds | Finger X |
+| Home | Up | Add |
+| Home | Left | Transactions |
+| Home | Right | Analytics |
+| Transactions | Right | Home |
+| Analytics | Left | Home |
+| Add | Down | Home |
 
 Other gestures:
 - **Tap amount:** cycle view (spent, left, today). Remember the last choice.
@@ -51,7 +53,7 @@ Discoverability: faint edge handles (tiny pills) on swipeable edges that fade af
 | text-primary-dark | `#0B1220` | Text on light screens |
 | text-primary-light | `#FFFFFF` | Amount on Home |
 | text-muted-1 | `#94A3B8` | "You've spent" |
-| text-muted-2 | `#64748B` | "of ₹20,000" |
+| text-muted-2 | `#64748B` | "₹7,600 in hand" |
 | accent | `#4F46E5` | Selection, current period |
 | chart-teal | `#14B8A6` | Chart segment |
 | chart-amber | `#F59E0B` | Chart segment |
@@ -77,7 +79,7 @@ Modern geometric sans-serif (Inter or Plus Jakarta Sans).
 Centered, three lines:
 1. "You've spent" (small, muted)
 2. "₹12,400" (large, white, dominant)
-3. "of ₹20,000" (small, muted)
+3. "₹7,600 in hand" (small, muted)
 
 Additions, all quiet:
 - Tiny month label at top center
@@ -86,7 +88,6 @@ Additions, all quiet:
 Appear only when relevant:
 - "2 to review" dot for auto-captured items needing a category
 - "Added ₹250 · Undo" toast for about 4 seconds after saving
-- Over-budget state: "of ₹20,000" becomes "over by ₹1,200"
 
 Do not add: progress bars, rings, charts, or a recent transactions list.
 
@@ -106,12 +107,12 @@ Do not add: progress bars, rings, charts, or a recent transactions list.
 - Expenses are allowed with no income logged
 
 ### 5.4 Analytics
-- Title, month label with chevrons
+- Title and active Week, Month or Year label
 - Thin-stroke donut with total in the center
 - Category rows with colored dot, name, amount, hairline dividers
 - Spending bar chart, current period in solid indigo
-- Pinch to change range. Donut and rows update to match the range
-- Range indicator: three dots (Week, Month, Year)
+- Pinch to change range; tap the Week, Month or Year label as a fallback
+- Donut, category rows and bars update to match the selected range
 
 ### 5.5 Settings / Backgrounds
 - Background grid (3x2), selected one has an indigo ring

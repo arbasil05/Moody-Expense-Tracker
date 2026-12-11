@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { animate, LayoutGroup, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
 import { normalizeAmount } from '../../ui/amountInput.js';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
-import { Transactions } from '../Transactions/Transactions.jsx';
-import { Analytics, markAnalyticsRevealed } from '../Analytics/Analytics.jsx';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import { refreshHomeOverview } from '../../hooks/useDashboard.js';
 import './Add.css';
@@ -42,14 +40,6 @@ export function buildTransactionPayload({ type, amount, categoryId, note }, cate
 
 export function Add({ preview = false }) {
   const navigate = useNavigate();
-  const location = useLocation();
-  const [returnPath] = useState(() =>
-    ['/', '/transactions', '/analytics'].includes(location.state?.from) ? location.state.from : '/',
-  );
-
-  useEffect(() => {
-    if (!preview && location.state) navigate('/add', { replace: true, state: null });
-  }, [preview, location.state, navigate]);
   const chipGroupId = useId();
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
@@ -197,14 +187,10 @@ export function Add({ preview = false }) {
   const displayedAmount = Number(whole || 0).toLocaleString('en-IN') +
     (decimal !== undefined ? `.${decimal}` : '');
   const { gestureProps, contentStyle, overlay, isAnimatingRef, movedRef } = useSwipeUp(
-    { ...swipeRoutes['/add'], down: returnPath }, preview ? {} : {
-      [returnPath]: returnPath === '/transactions' ? <Transactions preview />
-        : returnPath === '/analytics' ? <Analytics preview /> : <Home preview />,
-    },
+    swipeRoutes['/add'], preview ? {} : { '/': <Home preview /> },
     {
       blockSelector: 'input, textarea, .add-save',
       onCommit: () => {
-        if (returnPath === '/analytics') markAnalyticsRevealed();
         if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
       },
     },

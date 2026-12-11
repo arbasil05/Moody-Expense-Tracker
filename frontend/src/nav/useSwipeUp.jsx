@@ -22,6 +22,9 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
   const isAnimatingRef = useRef(false);
   const blockedRef = useRef(false);
   const upEnabledRef = useRef(true);
+  const activePointers = useRef(new Set());
+  const multiTouchRef = useRef(false);
+  const animationRef = useRef(null);
 
   const opacity = useTransform(progress, [0, 0.25, 0.5, 0.8, 1], [1, 0.75, 0.4, 0.1, 0]);
   const x = useTransform([progress, activeDirection], ([amount, axis]) =>
@@ -46,7 +49,7 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
   function handlePan(event, info) {
     const distance = Math.hypot(info.offset.x, info.offset.y);
     if (distance > 8) movedRef.current = true;
-    if (isAnimatingRef.current || blockedRef.current) return;
+    if (multiTouchRef.current || isAnimatingRef.current || blockedRef.current) return;
     if (direction.current === null && distance > 8) {
       const vertical = Math.abs(info.offset.y) > Math.abs(info.offset.x);
       const candidate = vertical ? (info.offset.y < 0 ? 'up' : 'down')
@@ -70,7 +73,7 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
   }
 
   function finishPan(event, info) {
-    if (isAnimatingRef.current || blockedRef.current) return;
+    if (multiTouchRef.current || isAnimatingRef.current || blockedRef.current) return;
     const wasUpward = direction.current !== null && direction.current !== 'other';
     const horizontal = direction.current === 'left' || direction.current === 'right';
     const sign = direction.current === 'right' || direction.current === 'down' ? 1 : -1;
@@ -84,11 +87,16 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
     if (shouldCommit) {
       isAnimatingRef.current = true;
       onCommit?.(committedDirection);
-      animate(progress, 1, {
+      animationRef.current = animate(progress, 1, {
         duration: 0.35 + 0.45 * (1 - progress.get()),
         ease: [0.22, 1, 0.36, 1],
         onComplete: () => {
+          if (multiTouchRef.current) {
+            isAnimatingRef.current = false;
+            return;
+          }
           isAnimatingRef.current = false;
+          animationRef.current = null;
           vibrate(18);
           navigate(destination, destination === '/add' && location.pathname !== '/'
             ? { state: { from: location.pathname } } : undefined);
@@ -96,11 +104,19 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
       });
     } else if (progress.get() > 0) {
       isAnimatingRef.current = true;
-      animate(progress, 0, {
+      animationRef.current = animate(progress, 0, {
         type: 'spring', stiffness: 300, damping: 32,
-        onComplete: () => { isAnimatingRef.current = false; },
+        onComplete: () => {
+          isAnimatingRef.current = false;
+          animationRef.current = null;
+        },
       });
     }
+  }
+
+  function endPointer(event) {
+    activePointers.current.delete(event.pointerId);
+    if (activePointers.current.size === 0) multiTouchRef.current = false;
   }
 
   return {
@@ -110,11 +126,38 @@ export function useSwipeUp(routes, previews, { blockSelector, onCommit, canSwipe
     contentStyle: { opacity, x, y },
     gestureProps: {
       onPointerDownCapture: (event) => {
+        activePointers.current.add(event.pointerId);
+        if (activePointers.current.size > 1) {
+          multiTouchRef.current = true;
+          movedRef.current = true;
+          direction.current = null;
+          wasAboveThreshold.current = false;
+          blockedRef.current = true;
+          animationRef.current?.stop();
+          animationRef.current = null;
+          if (progress.get() > 0) {
+            isAnimatingRef.current = true;
+            animationRef.current = animate(progress, 0, {
+              type: 'spring',
+              stiffness: 300,
+              damping: 32,
+              onComplete: () => {
+                isAnimatingRef.current = false;
+                animationRef.current = null;
+              },
+            });
+          } else {
+            isAnimatingRef.current = false;
+          }
+          return;
+        }
         movedRef.current = false;
         direction.current = null;
         blockedRef.current = Boolean(blockSelector && event.target.closest(blockSelector));
         upEnabledRef.current = canSwipeUp ? canSwipeUp() : true;
       },
+      onPointerUpCapture: endPointer,
+      onPointerCancelCapture: endPointer,
       onPan: handlePan,
       onPanEnd: finishPan,
       onClickCapture: (event) => {

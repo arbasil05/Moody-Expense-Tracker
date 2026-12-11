@@ -6,6 +6,7 @@ import {
   monthly,
   overview,
   paymentMethods,
+  range,
   trends,
 } from '../controllers/analyticsController.js';
 import { protect } from '../middleware/authMiddleware.js';
@@ -21,5 +22,6 @@ router.get('/daily', daily);
 router.get('/monthly', monthly);
 router.get('/calendar', calendar);
 router.get('/payment-methods', paymentMethods);
+router.get('/range', range);
 
 export default router;

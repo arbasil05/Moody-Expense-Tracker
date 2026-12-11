@@ -11,7 +11,7 @@ import { Analytics, invalidateAnalytics, prefetchAnalytics, markAnalyticsReveale
 import './Home.css';
 
 export function Home({ preview = false, textStyle }) {
-  const { totalSpent, todaySpent, balance, monthlyLimit, isLoading } =
+  const { totalSpent, todaySpent, balance, isLoading } =
     useDashboard(undefined, preview);
   const [view, setView] = useState(() => {
     try {
@@ -89,7 +89,6 @@ export function Home({ preview = false, textStyle }) {
             totalSpent={totalSpent}
             todaySpent={todaySpent}
             left={balance}
-            monthlyLimit={monthlyLimit}
             isLoading={isLoading}
             view={view}
           />

@@ -5,13 +5,13 @@ export function SpendingOverview({
   totalSpent,
   todaySpent,
   left,
-  monthlyLimit,
   isLoading,
   view,
 }) {
   const reduceMotion = useReducedMotion();
+  const availableDetail = isLoading ? '— in hand' : `${formatInrFromPaise(left)} in hand`;
   const values = {
-    spent: ["You've spent", totalSpent, `of ${formatInrFromPaise(monthlyLimit)}`],
+    spent: ["You've spent", totalSpent, availableDetail],
     left: [left < 0 ? "You're short by" : 'You have left', Math.abs(left), 'in hand'],
     today: ["Today you've spent", todaySpent, null],
   };

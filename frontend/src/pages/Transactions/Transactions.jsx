@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { motion } from 'motion/react';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
-import { Add } from '../Add/Add.jsx';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Transactions.css';
 
@@ -55,26 +54,8 @@ export function prefetchTransactions() {
 export function Transactions({ preview = false }) {
   const data = useSyncExternalStore(subscribe, getSnapshot);
   const [today] = useState(() => new Date());
-  const listRef = useRef(null);
-  const [atBottom, setAtBottom] = useState(true);
-
-  function isAtBottom() {
-    const list = listRef.current;
-    return !list || list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
-  }
-
-  useLayoutEffect(() => {
-    if (preview) return;
-    const list = listRef.current;
-    const update = () => setAtBottom(isAtBottom());
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [data, preview]);
   const { gestureProps, contentStyle, overlay } = useSwipeUp(
-    swipeRoutes['/transactions'], preview ? {} : { '/': <Home preview />, '/add': <Add preview /> },
-    { canSwipeUp: isAtBottom },
+    swipeRoutes['/transactions'], preview ? {} : { '/': <Home preview /> },
   );
 
   useEffect(() => {
@@ -102,11 +83,10 @@ export function Transactions({ preview = false }) {
   }
 
   return (
-    <motion.main className="transactions-page" style={{ touchAction: atBottom ? 'pan-down' : 'pan-y' }} {...(preview ? {} : gestureProps)}>
+    <motion.main className="transactions-page" {...(preview ? {} : gestureProps)}>
       <motion.div className="transactions-content" style={contentStyle}>
         <header className="transactions-header"><h1>Transactions</h1></header>
-        <div ref={listRef} className="transactions-list" style={{ touchAction: atBottom ? 'pan-down' : 'pan-y' }}
-          onScroll={() => setAtBottom(isAtBottom())}>
+        <div className="transactions-list">
           {data && data.transactions.length === 0 && (
             <p className="transactions-empty">No transactions yet.</p>
           )}

@@ -426,6 +426,79 @@ export async function getCalendarAnalytics(userId, query) {
   return { month, year, days };
 }
 
+export async function getRangeAnalytics(userId, query) {
+  const { from, to } = query;
+  const tzOffset = Number(query.tzOffset);
+  const start = new Date(from);
+  const end = new Date(to);
+
+  if (!from || !to || query.tzOffset === undefined ||
+      Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
+    throw new AppError(400, 'A valid from, to, and tzOffset are required');
+  }
+  if (!Number.isInteger(tzOffset) || tzOffset < -720 || tzOffset > 840) {
+    throw new AppError(400, 'tzOffset must be an integer offset in minutes from UTC');
+  }
+
+  const absoluteOffset = Math.abs(tzOffset);
+  const sign = tzOffset >= 0 ? '+' : '-';
+  const timezone = `${sign}${String(Math.floor(absoluteOffset / 60)).padStart(2, '0')}:${String(absoluteOffset % 60).padStart(2, '0')}`;
+  const [result] = await Transaction.aggregate([
+    {
+      $match: {
+        userId: toObjectId(userId),
+        deletedAt: null,
+        type: 'expense',
+        date: { $gte: start, $lt: end },
+      },
+    },
+    {
+      $facet: {
+        daily: [
+          {
+            $group: {
+              _id: {
+                $dateToString: {
+                  format: '%Y-%m-%d',
+                  date: '$date',
+                  timezone,
+                },
+              },
+              total: { $sum: '$amount' },
+            },
+          },
+          { $sort: { _id: 1 } },
+          { $project: { _id: 0, date: '$_id', total: 1 } },
+        ],
+        categories: [
+          {
+            $lookup: {
+              from: 'categories',
+              localField: 'categoryId',
+              foreignField: '_id',
+              as: 'category',
+            },
+          },
+          { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
+          {
+            $group: {
+              _id: { $ifNull: ['$category.name', 'Uncategorized'] },
+              total: { $sum: '$amount' },
+            },
+          },
+          { $sort: { total: -1, _id: 1 } },
+          { $project: { _id: 0, name: '$_id', total: 1 } },
+        ],
+      },
+    },
+  ]);
+
+  return {
+    daily: result?.daily || [],
+    categories: result?.categories || [],
+  };
+}
+
 /**
  * 7. Payment method breakdown.
  */

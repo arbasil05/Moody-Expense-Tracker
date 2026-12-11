@@ -39,3 +39,8 @@ export async function getCategoryBreakdown({ month, year, type = 'expense' }) {
   });
   return fetchJson(`/analytics/category-breakdown?${params.toString()}`);
 }
+
+export async function getRangeAnalytics({ from, to, tzOffset }) {
+  const params = new URLSearchParams({ from, to, tzOffset: String(tzOffset) });
+  return fetchJson(`/analytics/range?${params.toString()}`);
+}

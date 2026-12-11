@@ -5,6 +5,7 @@ import {
   getMonthlyAnalytics,
   getOverview,
   getPaymentMethodBreakdown,
+  getRangeAnalytics,
   getTrends,
 } from '../services/analyticsService.js';
 
@@ -56,6 +57,15 @@ export async function monthly(req, res, next) {
 export async function calendar(req, res, next) {
   try {
     const data = await getCalendarAnalytics(req.user._id, req.query);
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function range(req, res, next) {
+  try {
+    const data = await getRangeAnalytics(req.user._id, req.query);
     res.status(200).json({ success: true, data });
   } catch (error) {
     next(error);
