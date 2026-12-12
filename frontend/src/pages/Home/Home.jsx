@@ -15,7 +15,6 @@ export function Home({ preview = false, textStyle }) {
     totalSpent,
     todaySpent,
     balance,
-    incomeThisMonth,
     isLoading,
   } = useDashboard(undefined, preview);
   const [view, setView] = useState(() => {
@@ -94,7 +93,6 @@ export function Home({ preview = false, textStyle }) {
             totalSpent={totalSpent}
             todaySpent={todaySpent}
             left={balance}
-            incomeThisMonth={incomeThisMonth}
             isLoading={isLoading}
             view={view}
             animateAmount={!preview}

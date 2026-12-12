@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
+import { getCsrfToken } from '../../services/authService.js';
 import { getCategoriesByType, getCategory } from '../../ui/categories.js';
 import {
   loadLastUsedPaymentMethod,
@@ -316,13 +317,12 @@ export function Add({ preview = false, previewTransaction = null }) {
       setSaving(true);
       try {
         const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-        const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
         const response = await fetch(`${baseUrl}/transactions/${encodeURIComponent(editingTransaction.id)}`, {
           method: 'PATCH',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'X-CSRF-Token': decodeURIComponent(csrfToken),
+            'X-CSRF-Token': getCsrfToken(),
           },
           body: JSON.stringify(updates),
         });
@@ -354,11 +354,10 @@ export function Add({ preview = false, previewTransaction = null }) {
       setSaving(true);
       try {
         const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-        const csrfToken = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrfToken='))?.slice('csrfToken='.length) || '';
         const response = await fetch(`${baseUrl}/transactions`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': decodeURIComponent(csrfToken) },
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
           body: JSON.stringify(buildTransactionPayload({
             type: formType,
             amount: formAmount,

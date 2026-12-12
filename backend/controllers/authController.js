@@ -14,6 +14,7 @@ import {
 } from '../utils/tokenUtils.js';
 
 function setAuthCookies(res, accessToken, refreshToken) {
+  res.set('Cache-Control', 'no-store');
   const accessMaxAge = parseDurationToMs(process.env.JWT_ACCESS_EXPIRES_IN);
   const refreshMaxAge = parseDurationToMs(process.env.JWT_REFRESH_EXPIRES_IN);
 
@@ -22,7 +23,9 @@ function setAuthCookies(res, accessToken, refreshToken) {
 
   const csrfOptions = getCookieOptions(refreshMaxAge);
   csrfOptions.httpOnly = false;
-  res.cookie('csrfToken', generateCsrfToken(), csrfOptions);
+  const csrfToken = generateCsrfToken();
+  res.cookie('csrfToken', csrfToken, csrfOptions);
+  return csrfToken;
 }
 
 function clearAuthCookies(res) {
@@ -45,12 +48,12 @@ export async function bootstrap(req, res, next) {
       bootstrapSecret,
     });
 
-    setAuthCookies(res, accessToken, refreshToken);
+    const csrfToken = setAuthCookies(res, accessToken, refreshToken);
 
     res.status(201).json({
       success: true,
       message: 'Account bootstrapped successfully',
-      data: { user },
+      data: { user, csrfToken },
     });
   } catch (error) {
     next(error);
@@ -62,12 +65,12 @@ export async function login(req, res, next) {
     const { email, password } = req.body;
     const { user, accessToken, refreshToken } = await loginUser({ email, password });
 
-    setAuthCookies(res, accessToken, refreshToken);
+    const csrfToken = setAuthCookies(res, accessToken, refreshToken);
 
     res.status(200).json({
       success: true,
       message: 'Logged in successfully',
-      data: { user },
+      data: { user, csrfToken },
     });
   } catch (error) {
     next(error);
@@ -79,12 +82,12 @@ export async function refresh(req, res, next) {
     const incomingRefreshToken = req.cookies?.refreshToken;
     const { user, accessToken, refreshToken } = await refreshUserTokens(incomingRefreshToken);
 
-    setAuthCookies(res, accessToken, refreshToken);
+    const csrfToken = setAuthCookies(res, accessToken, refreshToken);
 
     res.status(200).json({
       success: true,
       message: 'Tokens refreshed successfully',
-      data: { user },
+      data: { user, csrfToken },
     });
   } catch (error) {
     next(error);
@@ -110,9 +113,10 @@ export async function logout(req, res, next) {
 export async function me(req, res, next) {
   try {
     const user = await getAuthenticatedUser(req.user._id);
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       success: true,
-      data: { user },
+      data: { user, csrfToken: req.cookies?.csrfToken },
     });
   } catch (error) {
     next(error);

@@ -3,13 +3,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { getRangeAnalytics } from '../../services/analyticsService.js';
 import { vibrate } from '../../ui/haptics.js';
 import { getCategory } from '../../ui/categories.js';
+import { PILL_SPRING } from '../../ui/animationSprings.js';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Analytics.css';
 
 const RANGE_ORDER = ['week', 'month', 'year'];
-const RANGE_PILL_SPRING = { type: 'spring', stiffness: 420, damping: 32 };
 const rangeCache = new Map();
 const pendingRanges = new Map();
 const listeners = new Set();
@@ -340,7 +340,7 @@ export function Analytics({ preview = false }) {
           <motion.div
             className="analytics-range-track"
             animate={{ x: `${RANGE_ORDER.indexOf(range) * 100}%` }}
-            transition={reduceMotion ? { duration: 0 } : RANGE_PILL_SPRING}
+            transition={reduceMotion ? { duration: 0 } : PILL_SPRING}
             aria-hidden="true"
           >
             <motion.span
