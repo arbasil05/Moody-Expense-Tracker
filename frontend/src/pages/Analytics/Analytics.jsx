@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useLocation } from 'react-router-dom';
 import { getRangeAnalytics } from '../../services/analyticsService.js';
 import { vibrate } from '../../ui/haptics.js';
 import { getCategory } from '../../ui/categories.js';
@@ -9,6 +10,7 @@ import { Home } from '../Home/Home.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 import { onSnapshotUserChange } from '../../core/snapshot.js';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
+import { offerToast } from '../../judge/toastStore.js';
 import './Analytics.css';
 
 const RANGE_ORDER = ['week', 'month', 'year'];
@@ -171,6 +173,7 @@ function buildDonutPaths(segments, total) {
 }
 
 export function Analytics({ preview = false }) {
+  const { key: visitKey } = useLocation();
   const { sessionReady } = useAuth();
   useSyncExternalStore(subscribe, getCacheVersion, getCacheVersion);
   const reduceMotion = useReducedMotion();
@@ -198,6 +201,11 @@ export function Analytics({ preview = false }) {
   const displayRange = displaySpec.range;
   const displayEntry = getCachedRange(displaySpec);
   const data = displayEntry?.data || null;
+  useEffect(() => {
+    if (!preview && data && displaySpec.key === requestedSpec.key) {
+      offerToast('page', { categories: data.categories }, visitKey);
+    }
+  }, [data, displaySpec.key, preview, requestedSpec.key, visitKey]);
   const { gestureProps, contentStyle, overlay } = useSwipeUp(
     swipeRoutes['/analytics'], preview ? {} : { '/': <Home preview /> },
   );

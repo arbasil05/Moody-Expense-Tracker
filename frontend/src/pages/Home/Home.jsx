@@ -11,11 +11,16 @@ import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import { Transactions } from '../Transactions/Transactions.jsx';
 import { Analytics, invalidateAnalytics, prefetchAnalytics, markAnalyticsRevealed } from '../Analytics/Analytics.jsx';
 import { getMood } from '../../judge/getMood.js';
-import { pickMoodLine } from '../../judge/moodCopy.js';
-import { GLOW_OPACITY, GLOW_SCALE, GLOW_TRANSITION, MOODS } from '../../judge/moodConfig.js';
+import { pickMoodCopy } from '../../judge/moodCopy.js';
+import {
+  GLOW_OPACITY, GLOW_SCALE, GLOW_TRANSITION, HAPTICS_ENABLED, LOW_BALANCE_HAPTIC,
+  MOODS, STATIC_EFFECT_STRENGTH,
+} from '../../judge/moodConfig.js';
+import { vibrate } from '../../ui/haptics.js';
 import './Home.css';
 
 let previousMood;
+let lastRevealedMood;
 
 export function Home({ preview = false, textStyle }) {
   const { sessionReady } = useAuth();
@@ -39,14 +44,16 @@ export function Home({ preview = false, textStyle }) {
     if (Object.hasOwn(MOODS, forced)) mood = forced;
     stress = params.get('stress') === '1';
   }
-  let moodLine = pickMoodLine(mood, totalSpent);
+  let moodCopy = pickMoodCopy(mood, totalSpent);
   if (import.meta.env.DEV && stress) {
-    moodLine = 'This is a longer line to check that the amount stays put here';
+    moodCopy = { ...moodCopy, top: 'This is a longer line to check that the amount stays put here' };
   }
   const [shownGlow, setShownGlow] = useState(() => preview ? mood : previousMood || mood);
   const glowState = preview || reduceMotion ? mood : shownGlow;
   const glow = MOODS[glowState] ?? MOODS.fine;
   const animateMood = !preview && !reduceMotion && pageVisible;
+  const loopMood = !preview && !reduceMotion;
+  const effectStrength = reduceMotion ? STATIC_EFFECT_STRENGTH : 1;
   const [view, setView] = useState(() => {
     try {
       const saved = localStorage.getItem('expense-home-view');
@@ -73,6 +80,12 @@ export function Home({ preview = false, textStyle }) {
     setShownGlow(mood);
     if (mood) previousMood = mood;
   }, [mood, preview]);
+
+  useEffect(() => {
+    if (preview || !pageVisible || !mood || mood === lastRevealedMood) return;
+    lastRevealedMood = mood;
+    if (HAPTICS_ENABLED && !reduceMotion && MOODS[mood].severe) vibrate(LOW_BALANCE_HAPTIC);
+  }, [mood, pageVisible, preview, reduceMotion]);
 
   useEffect(() => {
     if (preview) return;
@@ -133,7 +146,8 @@ export function Home({ preview = false, textStyle }) {
           initial={{ opacity: animateMood ? 0 : 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={animateMood ? GLOW_TRANSITION : { duration: 0 }}
         >
-          <div className={`home-mood-halo${!preview && !reduceMotion && glowState ? ' is-breathing' : ''}`}
+          {glow.drain && <div className="home-mood-drain" style={{ opacity: glow.drain * effectStrength }} />}
+          <div className={`home-mood-halo${loopMood && glowState ? ' is-breathing' : ''}`}
             style={{
               '--mood-glow': glow.color,
               '--glow-period': `${glow.period}s`,
@@ -141,6 +155,17 @@ export function Home({ preview = false, textStyle }) {
               '--glow-scale': GLOW_SCALE,
             }}
           />
+          {glow.edge && (
+            <div className="home-mood-vignette"
+              style={{
+                '--edge-color': glow.edge,
+                '--edge-period': `${glow.edgePeriod}s`,
+                opacity: glow.edgeAlpha * effectStrength,
+              }}
+            >
+              <div className={`home-mood-edge${loopMood ? ` is-pulsing is-${glowState}` : ''}`} />
+            </div>
+          )}
         </motion.div>
       </AnimatePresence>
       <motion.main className="home-main" style={contentStyle}>
@@ -154,8 +179,10 @@ export function Home({ preview = false, textStyle }) {
             isLoading={isLoading}
             view={view}
             animateAmount={!preview}
-            moodLine={moodLine}
-            jitter={!preview && !reduceMotion ? MOODS[mood]?.jitter : 0}
+            moodCopy={moodCopy}
+            mood={mood}
+            pageVisible={pageVisible}
+            jitter={loopMood ? MOODS[mood]?.jitter : 0}
           />
           {!preview && <TransactionSaveError />}
           </motion.div>

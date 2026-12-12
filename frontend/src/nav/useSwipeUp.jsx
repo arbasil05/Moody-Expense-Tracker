@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { vibrate } from '../ui/haptics.js';
+import { dismissToast, endToastTransition, startToastTransition } from '../judge/toastStore.js';
 
 export const OPEN_FROM_TAP_X = false;
 
@@ -70,6 +71,7 @@ export function useSwipeUp(
   function animateCommittedTransition(destination, axis, options = {}) {
     if (isAnimatingRef.current) return false;
     isAnimatingRef.current = true;
+    startToastTransition();
     activeDirection.set(axis);
     activeTarget.set(destination);
     onCommit?.(axis);
@@ -80,6 +82,7 @@ export function useSwipeUp(
       onComplete: () => {
         if (multiTouchRef.current) {
           isAnimatingRef.current = false;
+          endToastTransition();
           return;
         }
         isAnimatingRef.current = false;
@@ -118,6 +121,7 @@ export function useSwipeUp(
 
   function handlePan(event, info) {
     const distance = Math.hypot(info.offset.x, info.offset.y);
+    if (distance > 8 && !movedRef.current) dismissToast();
     if (distance > 8) movedRef.current = true;
     if (multiTouchRef.current || isAnimatingRef.current || blockedRef.current) return;
     if (direction.current === null && distance > 8) {
@@ -127,6 +131,7 @@ export function useSwipeUp(
       const allowed = routes[candidate] && (candidate !== 'up' || upEnabledRef.current);
       direction.current = allowed ? candidate : 'other';
       if (allowed) {
+        startToastTransition();
         activeDirection.set(candidate);
         activeTarget.set(routes[candidate]);
       }
@@ -163,8 +168,11 @@ export function useSwipeUp(
         onComplete: () => {
           isAnimatingRef.current = false;
           animationRef.current = null;
+          endToastTransition();
         },
       });
+    } else {
+      endToastTransition();
     }
   }
 
@@ -200,10 +208,12 @@ export function useSwipeUp(
               onComplete: () => {
                 isAnimatingRef.current = false;
                 animationRef.current = null;
+                endToastTransition();
               },
             });
           } else {
             isAnimatingRef.current = false;
+            endToastTransition();
           }
           return;
         }

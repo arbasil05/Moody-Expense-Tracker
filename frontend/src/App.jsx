@@ -8,6 +8,7 @@ import { Transactions, prefetchTransactions } from './pages/Transactions/Transac
 import { refreshHomeOverview } from './hooks/useDashboard.js';
 import { Analytics } from './pages/Analytics/Analytics.jsx';
 import { Onboarding } from './onboarding/Onboarding.jsx';
+import { ToastHost } from './components/ui/ToastHost.jsx';
 
 export default function App() {
   const { user, loading, sessionReady } = useAuth();
@@ -35,12 +36,15 @@ export default function App() {
   if (!user.onboarded) return <Onboarding />;
 
   return (
-    <Routes key={user.id}>
-      <Route path="/" element={<Home />} />
-      <Route path="/add" element={<Add />} />
-      <Route path="/transactions" element={<Transactions />} />
-      <Route path="/analytics" element={<Analytics />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      <Routes key={user.id}>
+        <Route path="/" element={<Home />} />
+        <Route path="/add" element={<Add />} />
+        <Route path="/transactions" element={<Transactions />} />
+        <Route path="/analytics" element={<Analytics />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <ToastHost />
+    </>
   );
 }

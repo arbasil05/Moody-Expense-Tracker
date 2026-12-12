@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { formatInrFromPaise } from '../../hooks/useDashboard.js';
 import { AnimatedAmount, hasAnimatedAmountIntroPlayed } from '../ui/AnimatedAmount.jsx';
 import {
-  JITTER_PERIOD_X, JITTER_PERIOD_Y, LABEL_OFFSET, LABEL_TRANSITION,
+  FLICKER_OPACITY, FLICKER_PERIOD, JITTER_PERIOD_X, JITTER_PERIOD_Y, LABEL_OFFSET,
+  LABEL_TRANSITION, MOODS, SOFT_RED, TWITCH_DELAY, TWITCH_DISTANCE, TWITCH_DURATION,
 } from '../../judge/moodConfig.js';
 
-let lastVisibleLine;
+let lastVisibleCopy;
 
 export function SpendingOverview({
   totalSpent,
@@ -15,40 +16,65 @@ export function SpendingOverview({
   isLoading,
   view,
   animateAmount = true,
-  moodLine,
+  moodCopy,
+  mood,
+  pageVisible,
   jitter = 0,
 }) {
   const reduceMotion = useReducedMotion();
   const [landed, setLanded] = useState(null);
-  const [entry] = useState(() => ({ laterVisit: hasAnimatedAmountIntroPlayed(), moodLine }));
+  const [entry] = useState(() => ({ laterVisit: hasAnimatedAmountIntroPlayed(), moodCopy, totalSpent }));
   const { laterVisit } = entry;
-  const [shownMoodLine, setShownMoodLine] = useState(() =>
-    laterVisit ? lastVisibleLine ?? moodLine : null);
+  const [shownCopy, setShownCopy] = useState(() => laterVisit ? lastVisibleCopy ?? moodCopy : null);
   const settled = landed === Math.round(totalSpent / 100);
-  const label = !moodLine || isLoading ? "You've spent"
-    : (!animateAmount || reduceMotion) && laterVisit ? moodLine
-      : shownMoodLine || "You've spent";
+  let copy = null;
+  if (moodCopy && !isLoading) {
+    if (settled || reduceMotion || (!animateAmount && laterVisit)) copy = moodCopy;
+    else if (laterVisit && landed === null && entry.totalSpent === totalSpent) copy = shownCopy;
+  }
+  const severe = Boolean(MOODS[mood]?.severe);
+  const jitterActive = view === 'spent' && !isLoading && settled && jitter > 0;
+  const twitchX = useMotionValue(0);
+  const twitchActive = severe && jitterActive && pageVisible;
 
   useEffect(() => {
-    if (entry.laterVisit && animateAmount) setShownMoodLine(entry.moodLine);
+    if (!twitchActive) return;
+    let timer;
+    let snap;
+    function schedule() {
+      const [min, max] = TWITCH_DELAY;
+      timer = setTimeout(() => {
+        if (document.hidden) return;
+        const offset = Math.random() < 0.5 ? -TWITCH_DISTANCE : TWITCH_DISTANCE;
+        snap = animate(twitchX, [0, offset, 0], { duration: TWITCH_DURATION });
+        schedule();
+      }, min + Math.random() * (max - min));
+    }
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      snap?.stop();
+      twitchX.set(0);
+    };
+  }, [twitchActive, twitchX]);
+
+  useEffect(() => {
+    if (entry.laterVisit && animateAmount) setShownCopy(entry.moodCopy);
   }, [animateAmount, entry]);
 
   useEffect(() => {
-    if (settled || reduceMotion) setShownMoodLine(moodLine);
-  }, [moodLine, reduceMotion, settled]);
-
-  useEffect(() => {
-    if (animateAmount && view === 'spent' && !isLoading) lastVisibleLine = label;
-  }, [animateAmount, isLoading, label, view]);
+    if (animateAmount && view === 'spent' && !isLoading) lastVisibleCopy = copy;
+  }, [animateAmount, isLoading, copy, view]);
 
   const availableDetail = isLoading ? '— in hand' : `${formatInrFromPaise(left)} in hand`;
   const values = {
-    spent: [label, totalSpent, availableDetail],
+    spent: [copy?.top || "You've spent", totalSpent, availableDetail],
     left: [left < 0 ? "You're short by" : 'You have left', Math.abs(left), 'in hand'],
     today: ["Today you've spent", todaySpent, null],
   };
   const [viewLabel, amount, detail] = values[view];
-  const jitterActive = view === 'spent' && !isLoading && settled && jitter > 0;
+  const spentLine = view === 'spent' ? copy?.spent : null;
+  const flicker = severe && !isLoading && animateAmount && !reduceMotion && (view !== 'spent' || settled);
 
   function lineMotion(index) {
     return {
@@ -84,6 +110,7 @@ export function SpendingOverview({
             </AnimatePresence>
           </motion.div>
           <motion.div className="spending-amount" {...lineMotion(1)}>
+            <motion.div style={{ x: twitchX }}>
             <div className={jitterActive ? 'spending-jitter-x' : undefined} style={jitterActive ? {
               '--jitter-distance': `${jitter}px`,
               '--jitter-period-x': JITTER_PERIOD_X,
@@ -103,9 +130,34 @@ export function SpendingOverview({
                 : formatInrFromPaise(amount)}
             </div>
             </div>
+            </motion.div>
           </motion.div>
           </div>
-          {detail && <motion.p className="spending-limit" {...lineMotion(2)}>{detail}</motion.p>}
+          <div className="spending-caption">
+            <AnimatePresence initial={false}>
+              {spentLine && (
+                <motion.span key={spentLine}
+                  style={{ color: copy.state === 'panic' || MOODS[copy.state]?.severe ? SOFT_RED : undefined }}
+                  initial={{ opacity: reduceMotion ? 1 : 0 }}
+                  animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  transition={reduceMotion ? { duration: 0 } : LABEL_TRANSITION}
+                >
+                  {spentLine}
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </div>
+          {detail && (
+            <motion.p className="spending-limit" {...lineMotion(2)}>
+              <span className={flicker ? 'spending-limit-flicker' : undefined} style={{
+                color: severe && !isLoading ? SOFT_RED : undefined,
+                '--flicker-period': FLICKER_PERIOD,
+                '--flicker-opacity': FLICKER_OPACITY,
+              }}>
+                {detail}
+              </span>
+            </motion.p>
+          )}
         </motion.div>
       </AnimatePresence>
     </section>

@@ -5,6 +5,8 @@ import { vibrate } from '../../ui/haptics.js';
 import { getCsrfToken } from '../../services/authService.js';
 import { beginTransactionWrite, setSaveError as publishSaveError } from '../../core/transactionWrites.js';
 import { useAuth } from '../../hooks/useAuth.js';
+import { AMOUNT_DEBOUNCE } from '../../judge/toastConfig.js';
+import { offerToast, prepareSaveToast, setToastDropdown, startToastTransition } from '../../judge/toastStore.js';
 import { getCategoriesByType, getCategory } from '../../ui/categories.js';
 import {
   loadLastUsedPaymentMethod,
@@ -23,7 +25,7 @@ import {
   updateCachedTransaction,
 } from '../Transactions/Transactions.jsx';
 import { invalidateAnalytics, prefetchAnalytics } from '../Analytics/Analytics.jsx';
-import { updateHomeForTransaction, refreshHomeOverview } from '../../hooks/useDashboard.js';
+import { getDashboardSummary, updateHomeForTransaction, refreshHomeOverview } from '../../hooks/useDashboard.js';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Add.css';
 
@@ -115,6 +117,14 @@ export function Add({ preview = false, previewTransaction = null }) {
   const amountPaise = Math.round(amountRupees * 100);
   const validAmount = Number.isFinite(amountRupees) && amountRupees > 0 &&
     Number.isSafeInteger(amountPaise) && Math.abs(amountRupees * 100 - amountPaise) < 1e-6;
+  useEffect(() => {
+    if (preview || editId || paymentMenuOpen || saving || !validAmount || formType !== 'expense') return;
+    const timer = setTimeout(() => offerToast('amount', {
+      amount: amountPaise, type: formType, categoryId: formCategoryId,
+    }, location.key), AMOUNT_DEBOUNCE);
+    return () => clearTimeout(timer);
+  }, [amountPaise, editId, formCategoryId, formType, location.key, paymentMenuOpen, preview, saving, validAmount]);
+
   const editChanged = editMode && (
     amountPaise !== editingTransaction.amount ||
     (!isInitialTransaction && (
@@ -326,6 +336,9 @@ export function Add({ preview = false, previewTransaction = null }) {
     }
 
     const write = beginTransactionWrite();
+    startToastTransition();
+    const notifySaved = prepareSaveToast(editMode ? originPath : '/');
+    const before = getDashboardSummary();
     const optimistic = {
       ...previous,
       ...payload,
@@ -336,8 +349,10 @@ export function Add({ preview = false, previewTransaction = null }) {
     updateCachedTransaction(previous?.id, optimistic);
     const now = new Date();
     updateHomeForTransaction({ previous, next: optimistic }, { now });
+    const after = getDashboardSummary();
     if (previous) markTransactionUpdated(previous.id);
-    pendingSaveRef.current = () => submitTransaction(write, previous, optimistic, payload, now);
+    pendingSaveRef.current = () =>
+      submitTransaction(write, previous, optimistic, payload, now, notifySaved, before, after);
     isSavingRef.current = true;
     isAnimatingRef.current = true;
     setSaving(true);
@@ -356,7 +371,7 @@ export function Add({ preview = false, previewTransaction = null }) {
     setRevealing(true);
   }
 
-  async function submitTransaction(write, previous, optimistic, payload, now) {
+  async function submitTransaction(write, previous, optimistic, payload, now, notifySaved, before, after) {
     try {
       if (!sessionReady) throw new Error("Couldn't save. Try again.");
       const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
@@ -375,10 +390,12 @@ export function Add({ preview = false, previewTransaction = null }) {
       if (!write.isCurrent()) return;
       updateCachedTransaction(optimistic.id, transaction);
       updateHomeForTransaction({ previous: optimistic, next: transaction }, { confirmed: true, now });
+      notifySaved({ transaction, editing: Boolean(previous), before, after });
     } catch (error) {
       if (!write.isCurrent()) return;
       const remainingRows = updateCachedTransaction(optimistic.id, previous);
       updateHomeForTransaction({ previous: optimistic, next: previous }, { remainingRows, now });
+      notifySaved(null);
       publishSaveError(previous && error instanceof Error && error.message !== 'Failed to fetch'
         ? error.message : "Couldn't save. Try again.");
     } finally {
@@ -451,6 +468,7 @@ export function Add({ preview = false, previewTransaction = null }) {
             paymentMethod={formPaymentMethod}
             onPaymentMethodChange={setFormPaymentMethod}
             onPaymentMenuOpenChange={(open) => {
+              if (!preview) setToastDropdown(open);
               paymentMenuOpenRef.current = open;
               setPaymentMenuOpen(open);
             }}

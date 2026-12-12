@@ -12,10 +12,49 @@
 }
 
 .home-mood-glow,
-.home-mood-halo {
+.home-mood-halo,
+.home-mood-drain,
+.home-mood-edge {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+.home-mood-drain {
+  background: #000;
+}
+
+.home-mood-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.home-mood-edge {
+  background: radial-gradient(ellipse closest-side at center, transparent 55%, var(--edge-color));
+}
+
+.home-mood-edge.is-pulsing {
+  animation: home-edge-pulse var(--edge-period) ease-in-out infinite;
+  will-change: opacity;
+}
+
+.home-mood-edge.is-critical { animation-name: home-edge-heartbeat; }
+.home-mood-edge.is-broke { animation-name: home-edge-flatline; }
+
+@keyframes home-edge-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@keyframes home-edge-heartbeat {
+  0%, 20%, 42%, 100% { opacity: 0.5; }
+  10%, 29% { opacity: 1; }
+}
+
+@keyframes home-edge-flatline {
+  0%, 100% { opacity: 1; }
+  65%, 90% { opacity: 0.5; }
 }
 
 .home-mood-halo {
@@ -151,7 +190,31 @@
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: #f5f5f5;
-  margin-bottom: 12px;
+  margin-bottom: 0;
+}
+
+.spending-caption {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  height: 22px;
+  margin-bottom: 4px;
+  color: #92929d;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.spending-caption > span { grid-area: 1 / 1; }
+
+.spending-limit-flicker {
+  animation: spending-limit-flicker var(--flicker-period) linear infinite;
+  will-change: opacity;
+}
+
+@keyframes spending-limit-flicker {
+  0%, 91%, 94%, 97%, 100% { opacity: 1; }
+  92.5%, 95.5% { opacity: var(--flicker-opacity); }
 }
 
 .spending-jitter-x,
@@ -174,7 +237,7 @@
   75% { transform: translateY(calc(0.6 * var(--jitter-distance))); }
 }
 
-.home-shell[data-motion-paused="true"] :is(.is-breathing, .spending-jitter-x, .spending-jitter-y) {
+.home-shell[data-motion-paused="true"] :is(.is-breathing, .is-pulsing, .spending-jitter-x, .spending-jitter-y, .spending-limit-flicker) {
   animation-play-state: paused;
   will-change: auto;
 }

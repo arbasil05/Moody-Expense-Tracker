@@ -100,3 +100,7 @@ export function useDashboard() {
     isLoading,
   };
 }
+
+export function getDashboardSummary() {
+  return dashboardCache;
+}

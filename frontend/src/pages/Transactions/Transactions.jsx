@@ -76,6 +76,10 @@ function getSnapshot() {
   return transactionCache;
 }
 
+export function getCachedTransactions() {
+  return transactionCache?.transactions ?? [];
+}
+
 function publishTransactionCache(next) {
   transactionCache = next;
   stale = false;

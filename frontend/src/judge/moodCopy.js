@@ -1,4 +1,4 @@
-import { MAX_LINE_CHARS } from './moodConfig.js';
+import { MAX_LINE_CHARS, MAX_SPENT_LINE_CHARS } from './moodConfig.js';
 
 const lines = {
   untouched: [
@@ -31,6 +31,11 @@ const lines = {
     'This is a cry for help.', 'Money is leaving the chat.', 'Brave. Very brave.',
     'Remember, rice is cheap.', 'The month is winning.',
   ],
+  critical: [
+    'Down to loose change.', 'The wallet is a museum.', 'Check the sofa cushions.',
+    'Your balance needs a hug.', 'Survival mode: activated.', 'Even the ATM looks away.',
+    'Dinner is a rumour now.', 'Pray for a UPI refund.', 'Chai or bus fare. Pick one.',
+  ],
   broke: [
     "Well. That's all of it.", 'Empty. Time to regroup.', 'The wallet has left.',
     'Zero left. It happens.', 'Out of money. Not of hope.', 'Rock bottom has Wi-Fi.',
@@ -38,19 +43,41 @@ const lines = {
   ],
 };
 
+const spentLines = {
+  untouched: ['spent: nothing.', 'zero. suspicious.', 'untouched.', 'not a paisa.', 'spent: allegedly.'],
+  smug: ['spent. tastefully.', 'spent. gracefully.', 'a rounding error.', 'spent. on purpose.', 'spent. barely.', 'spent. wisely.'],
+  fine: ['spent. normally.', 'spent. as you do.', 'spent. no drama.', 'spent. reasonably.', 'spent. calmly.'],
+  slipping: ['spent. already.', 'gone. casually.', 'slipping away.', 'spent. quickly.', 'spent. again.'],
+  worried: ['gone. just gone.', 'evaporated.', 'spent. ouch.', 'melted away.', 'spent. gulp.'],
+  panic: ['gone.', 'obliterated.', 'vaporised.', 'incinerated.', 'gone. poof.', 'spent. all of it.', 'wiped out.', 'annihilated.'],
+  critical: ['gone. all of it.', 'obliterated.', 'vaporised.', 'turned to dust.', 'burnt to ash.', 'gone. forever.', 'devoured.', 'nuked.'],
+  broke: ['all gone.', 'spent. everything.', 'gone. completely.', 'spent to zero.', 'nothing left.', 'gone. every bit.', 'emptied out.'],
+};
+
 if (import.meta.env.DEV) {
   for (const line of Object.values(lines).flat()) {
     if (line.length > 30 || /\d/.test(line)) console.warn('Invalid Home mood line:', line);
+  }
+  for (const line of Object.values(spentLines).flat()) {
+    if (line.length > MAX_SPENT_LINE_CHARS || /\d/.test(line)) console.warn('Invalid Home spent line:', line);
   }
 }
 
 let previous;
 
-export function pickMoodLine(state, total) {
+function pickLine(lines, previousLine, maxLength) {
+  const pool = lines.filter((line) => line.length <= maxLength && line !== previousLine);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export function pickMoodCopy(state, total) {
   if (!state) return null;
-  if (previous?.state === state && previous.total === total) return previous.line;
-  const pool = lines[state].filter((line) => line.length <= MAX_LINE_CHARS && line !== previous?.line);
-  const line = pool[Math.floor(Math.random() * pool.length)];
-  previous = { state, total, line };
-  return line;
+  if (previous?.state === state && previous.total === total) return previous;
+  previous = {
+    state,
+    total,
+    top: pickLine(lines[state], previous?.top, MAX_LINE_CHARS),
+    spent: pickLine(spentLines[state], previous?.spent, MAX_SPENT_LINE_CHARS),
+  };
+  return previous;
 }
