@@ -1,0 +1,38 @@
+.pwa-update-toast {
+  position: fixed;
+  z-index: 20;
+  inset-inline: 0;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid #475569;
+  border-radius: 14px;
+  background: #0b1220;
+  color: #f5f5f5;
+  font: 14px/1.35 var(--sans);
+}
+
+.pwa-update-toast button {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: #f5f5f5;
+  color: #0b1220;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pwa-update-toast button:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
