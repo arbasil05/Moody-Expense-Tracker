@@ -207,6 +207,11 @@
 
 .spending-caption > span { grid-area: 1 / 1; }
 
+.spending-caption--compact {
+  height: 0;
+  margin-block: 0 12px;
+}
+
 .spending-limit-flicker {
   animation: spending-limit-flicker var(--flicker-period) linear infinite;
   will-change: opacity;
@@ -492,12 +497,19 @@
   }
 
   .home-main {
-    margin-left: 240px;
     padding: 40px 56px;
   }
 
   .home-content {
-    max-width: 880px;
+    max-width: none;
+    min-height: calc(100dvh - 80px);
+    display: grid;
+    grid-template-rows: 1fr auto 1fr;
+  }
+
+  .dashboard-header {
+    align-self: start;
+    margin-bottom: 0;
   }
 
   .mobile-nav {

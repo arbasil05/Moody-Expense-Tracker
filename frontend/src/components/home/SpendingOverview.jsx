@@ -133,7 +133,7 @@ export function SpendingOverview({
             </motion.div>
           </motion.div>
           </div>
-          <div className="spending-caption">
+          <div className={view === 'left' ? 'spending-caption spending-caption--compact' : 'spending-caption'}>
             <AnimatePresence initial={false}>
               {spentLine && (
                 <motion.span key={spentLine}
