@@ -1,6 +1,47 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
-import { PILL_SPRING } from '../../ui/animationSprings.js';
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { PILL_SPRING, SQUISH_OVERSHOOT, SQUISH_SCALE_X, SQUISH_SCALE_Y } from '../../ui/animationSprings.js';
+
+export function useSegmentedThumb(position, reduceMotion) {
+  const compression = useMotionValue(0);
+  const scaleX = useTransform(compression, [-0.28, 0, 1], [SQUISH_OVERSHOOT, 1, SQUISH_SCALE_X]);
+  const scaleY = useTransform(compression, [-0.28, 0, 1], [SQUISH_OVERSHOOT, 1, SQUISH_SCALE_Y]);
+  const animation = useRef(null);
+  const sliding = useRef(false);
+
+  useLayoutEffect(() => {
+    if (reduceMotion) compression.set(0);
+    return () => animation.current?.stop();
+  }, [compression, reduceMotion]);
+
+  function squish() {
+    if (reduceMotion || sliding.current) return;
+    animation.current?.stop();
+    animation.current = animate(compression, 1, {
+      duration: 0.065,
+      ease: 'easeOut',
+      onComplete: () => {
+        // The return velocity gives the shared spring one small overshoot.
+        animation.current = animate(compression, 0, { ...PILL_SPRING, velocity: -37 });
+      },
+    });
+  }
+
+  return {
+    squish,
+    trackProps: {
+      animate: { x: position },
+      style: { scaleX, scaleY, transformOrigin: 'center' },
+      transition: reduceMotion ? { duration: 0 } : PILL_SPRING,
+      onAnimationStart: () => {
+        sliding.current = !reduceMotion;
+        animation.current?.stop();
+        compression.set(0);
+      },
+      onAnimationComplete: () => { sliding.current = false; },
+    },
+  };
+}
 
 export function AnimatedPillFill({ className }) {
   const reduceMotion = useReducedMotion();
@@ -32,6 +73,7 @@ export function AnimatedSegmentedControl({
   const optionRefs = useRef(new Map());
   const [indicator, setIndicator] = useState({ x: 0, width: 0 });
   const reduceMotion = useReducedMotion();
+  const thumb = useSegmentedThumb(indicator.x, reduceMotion);
 
   useLayoutEffect(() => {
     const control = controlRef.current;
@@ -63,9 +105,8 @@ export function AnimatedSegmentedControl({
       <motion.div
         ref={trackRef}
         className={trackClassName}
-        style={{ width: indicator.width }}
-        animate={{ x: indicator.x }}
-        transition={reduceMotion ? { duration: 0 } : PILL_SPRING}
+        {...thumb.trackProps}
+        style={{ ...thumb.trackProps.style, width: indicator.width }}
         aria-hidden="true"
       >
         <AnimatedPillFill key={value} className={pillClassName} />
@@ -81,8 +122,11 @@ export function AnimatedSegmentedControl({
           disabled={disabled}
           className={option.value === value ? activeClassName : ''}
           aria-pressed={option.value === value}
+          data-segment-option=""
           onClick={() => {
-            if (!disabled) onChange(option.value);
+            if (disabled) return;
+            if (option.value === value) thumb.squish();
+            else onChange(option.value);
           }}
         >
           {option.label}

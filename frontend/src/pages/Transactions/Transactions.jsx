@@ -16,6 +16,9 @@ import {
 } from '../../core/snapshot.js';
 import './Transactions.css';
 
+const PAGE_SIZE = 15;
+const LOAD_MORE_DISTANCE = 160;
+
 const FILTER_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: 'expense', label: 'Expenses' },
@@ -54,12 +57,12 @@ function resetTransactionCache() {
     const changes = changesDuringHydration;
     changesDuringHydration = null;
     if (changes.length) {
-      const transactions = [...(cached?.transactions ?? [])];
+      const transactions = (cached?.transactions ?? []).slice(0, PAGE_SIZE);
       for (const [previousId, transaction] of changes) replaceRow(transactions, previousId, transaction);
       publishTransactionCache({ transactions });
-      writeTransactionSnapshot({ transactions: latestRows(transactions) });
+      writeTransactionSnapshot({ transactions: transactions.slice(0, PAGE_SIZE) });
     } else if (cached && !transactionCache) {
-      transactionCache = cached;
+      transactionCache = { transactions: cached.transactions.slice(0, PAGE_SIZE) };
       listeners.forEach((listener) => listener());
     }
   });
@@ -88,13 +91,6 @@ function publishTransactionCache(next) {
   listeners.forEach((listener) => listener());
 }
 
-function latestRows(rows) {
-  const latest = rows.slice(0, 100);
-  const opening = rows.find((row) => row.isInitial);
-  if (opening && !latest.includes(opening)) latest.push(opening);
-  return latest;
-}
-
 function replaceRow(transactions, previousId, transaction) {
   const index = previousId ? transactions.findIndex((item) => item.id === previousId) : -1;
   if (index >= 0) transactions.splice(index, 1, ...(transaction ? [transaction] : []));
@@ -107,9 +103,9 @@ function replaceRow(transactions, previousId, transaction) {
 export function updateCachedTransaction(previousId, transaction) {
   const transactions = [...(transactionCache?.transactions ?? [])];
   replaceRow(transactions, previousId, transaction);
-  publishTransactionCache({ transactions });
+  publishTransactionCache({ ...transactionCache, transactions });
   if (changesDuringHydration) changesDuringHydration.push([previousId, transaction]);
-  else writeTransactionSnapshot({ transactions: latestRows(transactions) });
+  else writeTransactionSnapshot({ transactions: transactions.slice(0, PAGE_SIZE) });
   return transactions.length;
 }
 
@@ -124,33 +120,39 @@ export function invalidateTransactions() {
 }
 
 export function prefetchTransactions({ force = false } = {}) {
+  if (!force && !stale && transactionCache) return Promise.resolve();
+  return fetchTransactionPage(1);
+}
+
+function fetchTransactionPage(page) {
   const revision = transactionReadRevision();
   if (!getSnapshotUserId() || revision === null) return Promise.resolve();
   if (pending) return pending;
-  if (!force && !stale && transactionCache) return Promise.resolve();
   const version = requestVersion;
   const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-  pending = Promise.all([
-    fetch(`${baseUrl}/transactions?limit=100&sortBy=date&sortOrder=desc`, { credentials: 'include' }),
-    fetch(`${baseUrl}/transactions?isInitial=true&limit=1`, { credentials: 'include' }),
-  ])
-    .then(async (responses) => {
-      if (responses.some((response) => !response.ok)) throw new Error('Could not load transactions');
-      const [transactions, initial] = await Promise.all(
-        responses.map((response) => response.json()),
-      );
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(PAGE_SIZE),
+    sortBy: 'date',
+    sortOrder: 'desc',
+  });
+
+  pending = fetch(`${baseUrl}/transactions?${params}`, { credentials: 'include' })
+    .then(async (response) => {
+      if (!response.ok) throw new Error('Could not load transactions');
+      const { data } = await response.json();
       if (version !== requestVersion || transactionReadRevision() !== revision) return;
-      const rows = transactions.data.transactions;
-      const initialTransaction = initial.data.transactions[0];
-      if (initialTransaction && !rows.some((transaction) => transaction.id === initialTransaction.id)) {
-        rows.push(initialTransaction);
-        rows.sort((a, b) => new Date(b.date) - new Date(a.date));
-      }
+
+      const rows = page === 1 ? [] : transactionCache.transactions;
+      const seen = new Set(rows.map((row) => row.id));
       transactionCache = {
-        transactions: rows,
+        transactions: [...rows, ...data.transactions.filter((row) => !seen.has(row.id))],
+        nextPage: page < data.pagination?.totalPages ? page + 1 : null,
       };
-      changesDuringHydration = null;
-      writeTransactionSnapshot(transactionCache);
+      if (page === 1) {
+        changesDuringHydration = null;
+        writeTransactionSnapshot({ transactions: transactionCache.transactions });
+      }
       stale = false;
       listeners.forEach((listener) => listener());
     })
@@ -299,6 +301,8 @@ export function Transactions({ preview = false }) {
   const [filter, setFilter] = useState('all');
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
   const [openingTransaction, setOpeningTransaction] = useState(null);
   const [highlightedTransactionId, setHighlightedTransactionId] = useState(null);
   const searchInputRef = useRef(null);
@@ -353,7 +357,7 @@ export function Transactions({ preview = false }) {
 
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return latestRows(data?.transactions || []).filter((transaction) => {
+    return (data?.transactions || []).filter((transaction) => {
       if (filter !== 'all' && transaction.type !== filter) return false;
       if (!query) return true;
       const categoryName = getCategory(
@@ -403,6 +407,22 @@ export function Transactions({ preview = false }) {
     if (preview || transaction.pending || isAnimatingRef.current || movedRef.current) return;
     setOpeningTransaction(transaction);
     openAdd({ editId: transaction.id, x: event.clientX });
+  }
+
+  function loadMore() {
+    const page = transactionCache?.nextPage;
+    if (preview || !sessionReady || !page || stale || pending || transactionReadRevision() === null) return;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    fetchTransactionPage(page).catch(() => setLoadMoreError(true))
+      .finally(() => setLoadingMore(false));
+  }
+
+  function onListScroll(event) {
+    const list = event.currentTarget;
+    if (!loadMoreError && list.scrollHeight - list.scrollTop - list.clientHeight <= LOAD_MORE_DISTANCE) {
+      loadMore();
+    }
   }
 
   const emptyMessage = search.trim()
@@ -529,7 +549,7 @@ export function Transactions({ preview = false }) {
           />
         </header>
 
-        <div className="transactions-list">
+        <div className="transactions-list" onScroll={preview ? undefined : onListScroll}>
           {!preview && <TransactionSaveError />}
           {data && filteredTransactions.length === 0 && (
             <p className="transactions-empty">{emptyMessage}</p>
@@ -613,6 +633,12 @@ export function Transactions({ preview = false }) {
               </section>
             );
           })}
+          {!preview && data?.nextPage && (
+            <button className="transactions-load-more" type="button" onClick={loadMore}
+              disabled={!sessionReady || loadingMore}>
+              {loadingMore ? 'Loading…' : loadMoreError ? 'Retry loading older transactions' : 'Load older transactions'}
+            </button>
+          )}
         </div>
       </motion.div>
       {overlay}

@@ -168,7 +168,6 @@
   min-height: 48px;
   background: transparent;
   border: none;
-  outline: none;
   color: #ffffff;
   font-size: 15px;
   font-family: inherit;
@@ -203,7 +202,6 @@
 }
 
 .auth-input-toggle:focus-visible {
-  outline: 2px solid #6545f5;
   outline-offset: -4px;
   border-radius: 8px;
 }
@@ -235,8 +233,11 @@
 }
 
 .login-button:focus-visible {
-  outline: 2px solid #ffffff;
   outline-offset: 2px;
+}
+
+.login-button:active {
+  transition: background-color 0.15s ease, opacity 80ms ease;
 }
 
 .login-button:disabled {

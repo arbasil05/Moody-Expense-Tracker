@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useLocation } from 'react-router-dom';
 import { getRangeAnalytics } from '../../services/analyticsService.js';
 import { vibrate } from '../../ui/haptics.js';
 import { getCategory } from '../../ui/categories.js';
-import { PILL_SPRING } from '../../ui/animationSprings.js';
+import { AnimatedPillFill, useSegmentedThumb } from '../../components/ui/AnimatedSegmentedControl.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
@@ -13,6 +13,17 @@ import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import { offerToast } from '../../judge/toastStore.js';
 import './Analytics.css';
 
+const RING_THICKNESS_RATIO = 0.17;
+const GAP_PX = 4;
+const CORNER_RADIUS_RATIO = 0.12;
+const MIN_SEGMENT_DEG = 5;
+const SEGMENT_GRADIENT_LIGHTEN = 0.08;
+const DONUT_SIZE = 340;
+const OUTER_RADIUS = DONUT_SIZE / 2;
+const RING_THICKNESS = DONUT_SIZE * RING_THICKNESS_RATIO;
+const INNER_RADIUS = OUTER_RADIUS - RING_THICKNESS;
+const MID_RADIUS = (OUTER_RADIUS + INNER_RADIUS) / 2;
+const TURN = Math.PI * 2;
 const RANGE_ORDER = ['week', 'month', 'year'];
 const rangeCache = new Map();
 const pendingRanges = new Map();
@@ -150,26 +161,115 @@ function formatCurrency(paise) {
   }).format(paise / 100);
 }
 
-function buildDonutPaths(segments, total) {
-  const circumference = Math.PI * 2;
-  let consumedSweep = 0;
-  const sweeps = segments.map((segment, index) => {
-    const sweep = index === segments.length - 1
-      ? circumference - consumedSweep
-      : circumference * segment.total / total;
-    consumedSweep += sweep;
+function ringPoint(radius, angle) {
+  return `${OUTER_RADIUS + radius * Math.cos(angle)} ${OUTER_RADIUS + radius * Math.sin(angle)}`;
+}
+
+function ringCircle(radius) {
+  const top = ringPoint(radius, -Math.PI / 2);
+  const bottom = ringPoint(radius, Math.PI / 2);
+  return `M ${top} A ${radius} ${radius} 0 1 1 ${bottom} A ${radius} ${radius} 0 1 1 ${top} Z`;
+}
+
+const FULL_RING = `${ringCircle(OUTER_RADIUS)} ${ringCircle(INNER_RADIUS)}`;
+
+function roundedSector(start, end) {
+  const corner = Math.min(RING_THICKNESS * CORNER_RADIUS_RATIO, (end - start) * INNER_RADIUS / 4);
+  const outerOffset = corner / OUTER_RADIUS;
+  const innerOffset = corner / INNER_RADIUS;
+  const outerArc = end - start - 2 * outerOffset > Math.PI ? 1 : 0;
+  const innerArc = end - start - 2 * innerOffset > Math.PI ? 1 : 0;
+  return [
+    `M ${ringPoint(OUTER_RADIUS, start + outerOffset)}`,
+    `A ${OUTER_RADIUS} ${OUTER_RADIUS} 0 ${outerArc} 1 ${ringPoint(OUTER_RADIUS, end - outerOffset)}`,
+    `Q ${ringPoint(OUTER_RADIUS, end)} ${ringPoint(OUTER_RADIUS - corner, end)}`,
+    `L ${ringPoint(INNER_RADIUS + corner, end)}`,
+    `Q ${ringPoint(INNER_RADIUS, end)} ${ringPoint(INNER_RADIUS, end - innerOffset)}`,
+    `A ${INNER_RADIUS} ${INNER_RADIUS} 0 ${innerArc} 0 ${ringPoint(INNER_RADIUS, start + innerOffset)}`,
+    `Q ${ringPoint(INNER_RADIUS, start)} ${ringPoint(INNER_RADIUS + corner, start)}`,
+    `L ${ringPoint(OUTER_RADIUS - corner, start)}`,
+    `Q ${ringPoint(OUTER_RADIUS, start)} ${ringPoint(OUTER_RADIUS, start + outerOffset)} Z`,
+  ].join(' ');
+}
+
+function buildDonutPaths(segments, width) {
+  if (segments.length === 0) return [];
+  if (segments.length === 1) return [FULL_RING];
+  const total = segments.reduce((sum, segment) => sum + segment.total, 0);
+  const minSweep = MIN_SEGMENT_DEG * Math.PI / 180;
+  const gap = GAP_PX * DONUT_SIZE / width / MID_RADIUS;
+  const angles = segments.map((segment) => TURN * segment.total / total);
+  const gaps = angles.map((angle, index) =>
+    Math.min(gap, Math.max(gap / 2, Math.min(angle, angles[(index + 1) % angles.length]) / 4)));
+  let added = 0;
+  let start = -Math.PI / 2;
+  const sweeps = angles.map((angle, index) => {
+    const gapBefore = gaps[(index + gaps.length - 1) % gaps.length];
+    const minimum = minSweep + (gapBefore + gaps[index]) / 2;
+    const sweep = Math.max(angle, minimum);
+    added += sweep - angle;
     return sweep;
   });
-  const gaps = segments.slice(0, -1).map((segment, index) =>
-    Math.min(0.08, sweeps[index] * 0.3, sweeps[index + 1] * 0.3),
-  );
-  let angle = -Math.PI / 2;
-  return segments.map((segment, index) => {
-    const start = angle + (index === 0 ? 0 : gaps[index - 1] / 2);
-    const end = angle + sweeps[index] - (index === segments.length - 1 ? 0 : gaps[index] / 2);
-    angle += sweeps[index];
-    return `M ${116 + 102 * Math.cos(start)} ${116 + 102 * Math.sin(start)} A 102 102 0 ${end - start > Math.PI ? 1 : 0} 1 ${116 + 102 * Math.cos(end)} ${116 + 102 * Math.sin(end)}`;
+  sweeps[0] -= added;
+  return sweeps.map((sweep, index) => {
+    const gapBefore = gaps[(index + gaps.length - 1) % gaps.length];
+    const path = roundedSector(start + gapBefore / 2, start + sweep - gaps[index] / 2);
+    start += sweep;
+    return path;
   });
+}
+
+function DonutRing({ segments, draw }) {
+  const svg = useRef(null);
+  const id = useId();
+  const [width, setWidth] = useState(DONUT_SIZE);
+  useLayoutEffect(() => {
+    const element = svg.current;
+    function measure() {
+      if (element.clientWidth) setWidth(element.clientWidth);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const paths = buildDonutPaths(segments, width);
+  const maskId = `${id}-sweep`;
+
+  return (
+    <svg ref={svg} viewBox={`0 0 ${DONUT_SIZE} ${DONUT_SIZE}`} aria-hidden="true">
+      {segments.length === 0 ? (
+        <path d={FULL_RING} fill="currentColor" fillRule="evenodd" className="analytics-donut-track" />
+      ) : (
+        <>
+          <defs>
+            {segments.map((segment) => (
+              <linearGradient key={segment.id} id={`${id}-${segment.id}`} x2="0" y2="1">
+                <stop offset="0%" stopColor={`color-mix(in srgb, ${segment.color}, white ${SEGMENT_GRADIENT_LIGHTEN * 100}%)`} />
+                <stop offset="100%" stopColor={segment.color} />
+              </linearGradient>
+            ))}
+            {draw && (
+              <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width={DONUT_SIZE} height={DONUT_SIZE}>
+                <motion.circle
+                  cx={OUTER_RADIUS} cy={OUTER_RADIUS} r={MID_RADIUS} fill="none"
+                  stroke="white" strokeWidth={RING_THICKNESS + 2}
+                  transform={`rotate(-90 ${OUTER_RADIUS} ${OUTER_RADIUS})`}
+                  initial={{ pathLength: 0 }} animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.7 + (segments.length - 1) * 0.06, ease: [0.22, 1, 0.36, 1] }}
+                />
+              </mask>
+            )}
+          </defs>
+          <g mask={draw ? `url(#${maskId})` : undefined}>
+            {segments.map((segment, index) => (
+              <path key={segment.id} d={paths[index]} fill={`url(#${id}-${segment.id})`} fillRule="evenodd" />
+            ))}
+          </g>
+        </>
+      )}
+    </svg>
+  );
 }
 
 export function Analytics({ preview = false }) {
@@ -180,6 +280,7 @@ export function Analytics({ preview = false }) {
   const [today] = useState(() => new Date());
   const [drawOnMount] = useState(() => !preview && !skipNextDraw);
   const [range, setRange] = useState('month');
+  const thumb = useSegmentedThumb(`${RANGE_ORDER.indexOf(range) * 100}%`, reduceMotion);
   const [periodOffset, setPeriodOffset] = useState(0);
   const [resolvedSpec, setResolvedSpec] = useState(null);
   const [rangeError, setRangeError] = useState('');
@@ -242,10 +343,13 @@ export function Analytics({ preview = false }) {
   const segments = buildCategorySegments(categories);
   const positiveSegments = segments.filter((segment) => segment.total > 0);
   const total = (data?.daily || []).reduce((sum, day) => sum + day.total, 0);
-  const paths = total > 0 && positiveSegments.length > 1
-    ? buildDonutPaths(positiveSegments, total) : [];
   const isEmpty = Boolean(data && total === 0);
   const currency = formatCurrency(total);
+  const donutDescription = [
+    `${currency} total spent ${displayRange}`,
+    ...positiveSegments.map((segment) =>
+      `${segment.label} ${total > 0 ? Math.round(segment.total / total * 100) : 0}%`),
+  ].join(', ');
 
   function selectRange(nextRange) {
     if (nextRange === rangeRef.current) return;
@@ -357,27 +461,22 @@ export function Analytics({ preview = false }) {
         <nav className="analytics-range-selector" aria-label="Analytics range">
           <motion.div
             className="analytics-range-track"
-            animate={{ x: `${RANGE_ORDER.indexOf(range) * 100}%` }}
-            transition={reduceMotion ? { duration: 0 } : PILL_SPRING}
+            {...thumb.trackProps}
             aria-hidden="true"
           >
-            <motion.span
-              key={range}
-              className="analytics-range-pill"
-              initial={reduceMotion ? { opacity: 0 } : { scaleX: 1, scaleY: 1 }}
-              animate={reduceMotion
-                ? { opacity: 1 }
-                : { scaleX: [1, 1.18, 0.94, 1], scaleY: [1, 0.86, 1.04, 1] }}
-              transition={{ duration: reduceMotion ? 0.15 : 0.35, ease: 'easeOut' }}
-            />
+            <AnimatedPillFill key={range} className="analytics-range-pill" />
           </motion.div>
           {RANGE_ORDER.map((option) => (
             <button
               key={option}
               type="button"
               aria-pressed={range === option}
+              data-segment-option=""
               className={range === option ? 'analytics-range-active' : ''}
-              onClick={() => selectRange(option)}
+              onClick={() => {
+                if (range === option) thumb.squish();
+                else selectRange(option);
+              }}
             >
               {option[0].toUpperCase() + option.slice(1)}
             </button>
@@ -426,42 +525,11 @@ export function Analytics({ preview = false }) {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.25 }}
               >
-                <div className="analytics-donut" role="img" aria-label={`${currency} spent ${displayRange}`}>
-                  <svg viewBox="0 0 232 232" aria-hidden="true">
-                    {total === 0 ? (
-                      <circle cx="116" cy="116" r="102" fill="none" stroke="#CBD5E1" strokeWidth="26" />
-                    ) : positiveSegments.length === 1 ? (
-                      <motion.circle
-                        key={positiveSegments[0].id}
-                        cx="116"
-                        cy="116"
-                        r="102"
-                        fill="none"
-                        stroke={positiveSegments[0].color}
-                        strokeWidth="26"
-                        strokeLinecap="butt"
-                        pathLength="1"
-                        initial={drawOnMount && !reduceMotion ? { pathLength: 0 } : false}
-                        animate={{ pathLength: 1 }}
-                        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-                      />
-                    ) : positiveSegments.map((segment, index) => (
-                      <motion.path
-                        key={segment.id}
-                        d={paths[index]}
-                        fill="none"
-                        stroke={segment.color}
-                        strokeWidth="26"
-                        strokeLinecap="round"
-                        initial={drawOnMount && !reduceMotion ? { pathLength: 0 } : false}
-                        animate={{ pathLength: 1 }}
-                        transition={{ duration: 0.7, delay: index * 0.06, ease: [0.22, 1, 0.36, 1] }}
-                      />
-                    ))}
-                  </svg>
+                <div className="analytics-donut" role="img" aria-label={donutDescription}>
+                  <DonutRing segments={total > 0 ? positiveSegments : []} draw={drawOnMount && !reduceMotion} />
                   <div className="analytics-donut-label">
-                    <strong style={{ fontSize: currency.length > 11 ? 24 : 30 }}>{currency}</strong>
-                    <span>spent</span>
+                    <strong style={{ fontSize: `min(11cqi, ${58 / (currency.length * 0.67)}cqi)` }}>{currency}</strong>
+                    <span>Total Spent</span>
                   </div>
                 </div>
 

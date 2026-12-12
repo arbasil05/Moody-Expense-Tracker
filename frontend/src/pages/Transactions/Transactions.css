@@ -45,7 +45,6 @@
 
 .transactions-search-button:focus-visible,
 .transactions-search-close:focus-visible {
-  outline: 2px solid #4f46e5;
   outline-offset: 2px;
 }
 
@@ -123,7 +122,6 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  outline: 0;
   background: transparent;
   color: #111827;
   font: inherit;
@@ -189,7 +187,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: color 0.2s ease;
+  transition: color 0.2s ease, opacity 80ms ease;
 }
 
 .transactions-segmented-control button.active {
@@ -198,7 +196,6 @@
 }
 
 .transactions-segmented-control button:focus-visible {
-  outline: 2px solid #4f46e5;
   outline-offset: 1px;
 }
 
@@ -228,6 +225,23 @@
   padding: 0 20px calc(28px + env(safe-area-inset-bottom));
   touch-action: pan-y;
   overscroll-behavior: contain;
+}
+
+.transactions-load-more {
+  display: block;
+  margin: 12px auto 0;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: #4f46e5;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.transactions-load-more:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 
 .transactions-day {
@@ -292,7 +306,6 @@
   border-bottom: 1px solid #e2e8f0;
   border-radius: 8px;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .transactions-row::after {
@@ -318,7 +331,6 @@
 }
 
 .transactions-row:focus-visible {
-  outline: 2px solid #4f46e5;
   outline-offset: 3px;
 }
 

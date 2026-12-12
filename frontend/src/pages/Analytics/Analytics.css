@@ -56,17 +56,12 @@
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  transition: color 0.18s ease;
+  transition: color 0.18s ease, opacity 80ms ease;
 }
 
 .analytics-range-selector button.analytics-range-active {
   color: #111827;
   font-weight: 650;
-}
-
-.analytics-range-selector button:focus-visible {
-  outline: 2px solid #4f46e5;
-  outline-offset: 2px;
 }
 
 .analytics-range-track {
@@ -130,7 +125,6 @@
 }
 
 .analytics-period-arrow:focus-visible {
-  outline: 2px solid #4f46e5;
   outline-offset: 1px;
 }
 
@@ -145,11 +139,18 @@
 }
 
 .analytics-donut {
+  --donut-muted: #64748b;
   position: relative;
-  flex: 0 0 252px;
-  width: 252px;
-  height: 252px;
+  flex: 0 0 auto;
+  width: min(70vw, 340px, 100%);
+  aspect-ratio: 1;
   margin: 10px auto 8px;
+  container-type: inline-size;
+}
+
+.analytics-donut-track {
+  color: var(--donut-muted);
+  opacity: 0.18;
 }
 
 .analytics-donut svg {
@@ -165,13 +166,12 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 0 24px;
   text-align: center;
 }
 
 .analytics-donut-label strong {
   max-width: 100%;
-  color: #111827;
+  color: inherit;
   font-weight: 750;
   letter-spacing: -0.045em;
   line-height: 1.1;
@@ -180,7 +180,7 @@
 
 .analytics-donut-label span {
   margin-top: 4px;
-  color: #64748b;
+  color: var(--donut-muted);
   font-size: 14px;
   line-height: 1.2;
 }

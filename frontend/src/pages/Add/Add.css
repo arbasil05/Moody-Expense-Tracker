@@ -70,7 +70,7 @@
 .add-toggle button {
   position: relative;
   z-index: 1;
-  transition: color 0.2s;
+  transition: color 0.2s, opacity 80ms ease;
   min-width: 90px;
   padding: 6px 14px;
   border-radius: 20px;
@@ -181,7 +181,6 @@
   background: transparent;
   color: #64748b;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
   vertical-align: baseline;
   line-height: 0;
 }
@@ -201,7 +200,6 @@
 }
 
 .add-payment-trigger:focus-visible {
-  outline: 2px solid rgba(15, 23, 42, 0.28);
   outline-offset: 1px;
 }
 
@@ -244,17 +242,15 @@
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+  transition: scale 80ms ease;
 }
+
+.add-payment-option:active { scale: 0.97; }
 
 .add-payment-option:hover,
 .add-payment-option:focus-visible,
 .add-payment-option.selected {
   background: rgba(255, 255, 255, 0.1);
-}
-
-.add-payment-option:focus-visible {
-  outline: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .add-payment-option-icon {
@@ -318,7 +314,7 @@
   border: 1px solid #cbd5e1;
   border-radius: 20px;
   font-size: 13px;
-  transition: color 0.2s;
+  transition: color 0.2s, opacity 80ms ease;
 }
 
 .add-categories button.selected {
@@ -363,7 +359,6 @@
   padding: 10px 0;
   border: 0;
   border-bottom: 1px solid #94a3b8;
-  outline: none;
   background: transparent;
   color: #0b1220;
   font: inherit;
