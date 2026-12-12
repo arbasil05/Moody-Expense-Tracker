@@ -322,7 +322,7 @@ function RollingDigit({
 export function AnimatedAmount({
   value,
   animate: shouldAnimate = true,
-  onIntroComplete,
+  onRollComplete,
 }) {
   const target = toWholeRupees(value);
   const [roll, setRoll] = useState(() => {
@@ -380,8 +380,9 @@ export function AnimatedAmount({
     if (reducedMotion || roll.kind === 'static') {
       if (roll.markIntro || roll.kind === 'intro' || !introPlayed) introPlayed = true;
       lastShownValue = target;
+      onRollComplete?.(target);
     }
-  }, [reducedMotion, roll, shouldAnimate, target]);
+  }, [onRollComplete, reducedMotion, roll, shouldAnimate, target]);
 
   useEffect(() => {
     const token = {};
@@ -412,14 +413,13 @@ export function AnimatedAmount({
     }
   }, []);
 
-  const onSettled = useCallback((rollId, place, total, shouldBounce, kind) => {
+  const onSettled = useCallback((rollId, place, total, shouldBounce) => {
     if (rollId !== activeRollIdRef.current) return;
     settledPlacesRef.current.add(place);
     if (settledPlacesRef.current.size >= total) {
       if (shouldBounce && !reducedMotion) setBounceId(rollId);
-      if (kind === 'intro') onIntroComplete?.();
     }
-  }, [onIntroComplete, reducedMotion]);
+  }, [reducedMotion]);
 
   useEffect(() => {
     if (
@@ -443,11 +443,12 @@ export function AnimatedAmount({
             introPlayed = true;
           }
           lastShownValue = latestTargetRef.current;
+          onRollComplete?.(latestTargetRef.current);
         },
       },
     );
     return () => controls.stop();
-  }, [animateScope, bounceId, reducedMotion, roll, scope]);
+  }, [animateScope, bounceId, onRollComplete, reducedMotion, roll, scope]);
 
   if (!shouldAnimate || reducedMotion || roll.kind === 'static') {
     return (

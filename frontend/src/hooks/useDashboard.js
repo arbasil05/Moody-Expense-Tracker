@@ -96,6 +96,7 @@ export function useDashboard() {
     totalSpent: overview?.spentThisMonth ?? 0,
     todaySpent: overview?.todaySpent ?? 0,
     balance: overview?.inHand ?? 0,
+    hasTransactions: overview?.hasTransactions,
     isLoading,
   };
 }
