@@ -2,21 +2,24 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { DashboardHeader } from '../../components/home/DashboardHeader.jsx';
 import { SpendingOverview } from '../../components/home/SpendingOverview.jsx';
+import { TransactionSaveError } from '../../components/transactions/TransactionSaveError.jsx';
 import { useDashboard } from '../../hooks/useDashboard.js';
+import { useAuth } from '../../hooks/useAuth.js';
 import { Add } from '../Add/Add.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
-import { Transactions, invalidateTransactions, prefetchTransactions } from '../Transactions/Transactions.jsx';
+import { Transactions } from '../Transactions/Transactions.jsx';
 import { Analytics, invalidateAnalytics, prefetchAnalytics, markAnalyticsRevealed } from '../Analytics/Analytics.jsx';
 import './Home.css';
 
 export function Home({ preview = false, textStyle }) {
+  const { sessionReady } = useAuth();
   const {
     totalSpent,
     todaySpent,
     balance,
     isLoading,
-  } = useDashboard(undefined, preview);
+  } = useDashboard();
   const [view, setView] = useState(() => {
     try {
       const saved = localStorage.getItem('expense-home-view');
@@ -39,22 +42,13 @@ export function Home({ preview = false, textStyle }) {
   );
 
   useEffect(() => {
-    if (preview) return;
-    // Every Home entry, including after Save, refreshes the list before the next reveal.
-    invalidateTransactions();
-    prefetchTransactions().catch(() => {
-      // Keep the cached list when the backend is unavailable.
-    });
-  }, [preview]);
-
-  useEffect(() => {
-    if (preview) return;
+    if (preview || !sessionReady) return;
     // Save returns here, so every Home entry refreshes the monthly breakdown.
     invalidateAnalytics();
     prefetchAnalytics().catch(() => {
       // Keep the cached analytics when the backend is unavailable.
     });
-  }, [preview]);
+  }, [preview, sessionReady]);
 
   useEffect(() => {
     if (preview) return;
@@ -97,6 +91,7 @@ export function Home({ preview = false, textStyle }) {
             view={view}
             animateAmount={!preview}
           />
+          {!preview && <TransactionSaveError />}
           </motion.div>
         </div>
       </motion.main>

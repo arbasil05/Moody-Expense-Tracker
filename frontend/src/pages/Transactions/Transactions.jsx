@@ -8,6 +8,12 @@ import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import { getCategory } from '../../ui/categories.js';
 import { getPaymentMethod } from '../../ui/paymentMethods.js';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon.jsx';
+import { TransactionSaveError } from '../../components/transactions/TransactionSaveError.jsx';
+import { useAuth } from '../../hooks/useAuth.js';
+import { transactionReadRevision } from '../../core/transactionWrites.js';
+import {
+  getSnapshotUserId, onSnapshotUserChange, readTransactionSnapshot, writeTransactionSnapshot,
+} from '../../core/snapshot.js';
 import './Transactions.css';
 
 const FILTER_OPTIONS = [
@@ -31,6 +37,35 @@ let pending = null;
 let stale = true;
 let requestVersion = 0;
 const listeners = new Set();
+let accountVersion = 0;
+let changesDuringHydration = null;
+
+function resetTransactionCache() {
+  const version = ++accountVersion;
+  const userId = getSnapshotUserId();
+  pendingUpdatedTransactionId = null;
+  invalidateTransactions();
+  transactionCache = null;
+  changesDuringHydration = userId ? [] : null;
+  listeners.forEach((listener) => listener());
+  if (!userId) return;
+  readTransactionSnapshot(userId).catch(() => null).then((cached) => {
+    if (version !== accountVersion || !changesDuringHydration) return;
+    const changes = changesDuringHydration;
+    changesDuringHydration = null;
+    if (changes.length) {
+      const transactions = [...(cached?.transactions ?? [])];
+      for (const [previousId, transaction] of changes) replaceRow(transactions, previousId, transaction);
+      publishTransactionCache({ transactions });
+      writeTransactionSnapshot({ transactions: latestRows(transactions) });
+    } else if (cached && !transactionCache) {
+      transactionCache = cached;
+      listeners.forEach((listener) => listener());
+    }
+  });
+}
+onSnapshotUserChange(resetTransactionCache);
+if (getSnapshotUserId()) resetTransactionCache();
 
 function subscribe(listener) {
   listeners.add(listener);
@@ -49,20 +84,29 @@ function publishTransactionCache(next) {
   listeners.forEach((listener) => listener());
 }
 
-export function updateCachedTransaction(transaction) {
-  if (!transactionCache) return null;
-  const index = transactionCache.transactions.findIndex((item) => item.id === transaction.id);
-  if (index < 0) return null;
-
-  const previous = transactionCache;
-  const transactions = [...previous.transactions];
-  transactions[index] = transaction;
-  publishTransactionCache({ ...previous, transactions });
-  return previous;
+function latestRows(rows) {
+  const latest = rows.slice(0, 100);
+  const opening = rows.find((row) => row.isInitial);
+  if (opening && !latest.includes(opening)) latest.push(opening);
+  return latest;
 }
 
-export function restoreCachedTransactions(snapshot) {
-  if (snapshot) publishTransactionCache(snapshot);
+function replaceRow(transactions, previousId, transaction) {
+  const index = previousId ? transactions.findIndex((item) => item.id === previousId) : -1;
+  if (index >= 0) transactions.splice(index, 1, ...(transaction ? [transaction] : []));
+  else if (transaction) {
+    transactions.unshift(transaction);
+    transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+  }
+}
+
+export function updateCachedTransaction(previousId, transaction) {
+  const transactions = [...(transactionCache?.transactions ?? [])];
+  replaceRow(transactions, previousId, transaction);
+  publishTransactionCache({ transactions });
+  if (changesDuringHydration) changesDuringHydration.push([previousId, transaction]);
+  else writeTransactionSnapshot({ transactions: latestRows(transactions) });
+  return transactions.length;
 }
 
 export function markTransactionUpdated(transactionId) {
@@ -75,9 +119,11 @@ export function invalidateTransactions() {
   pending = null;
 }
 
-export function prefetchTransactions() {
+export function prefetchTransactions({ force = false } = {}) {
+  const revision = transactionReadRevision();
+  if (!getSnapshotUserId() || revision === null) return Promise.resolve();
   if (pending) return pending;
-  if (!stale && transactionCache) return Promise.resolve();
+  if (!force && !stale && transactionCache) return Promise.resolve();
   const version = requestVersion;
   const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
   pending = Promise.all([
@@ -89,7 +135,7 @@ export function prefetchTransactions() {
       const [transactions, initial] = await Promise.all(
         responses.map((response) => response.json()),
       );
-      if (version !== requestVersion) return;
+      if (version !== requestVersion || transactionReadRevision() !== revision) return;
       const rows = transactions.data.transactions;
       const initialTransaction = initial.data.transactions[0];
       if (initialTransaction && !rows.some((transaction) => transaction.id === initialTransaction.id)) {
@@ -99,6 +145,8 @@ export function prefetchTransactions() {
       transactionCache = {
         transactions: rows,
       };
+      changesDuringHydration = null;
+      writeTransactionSnapshot(transactionCache);
       stale = false;
       listeners.forEach((listener) => listener());
     })
@@ -241,6 +289,7 @@ function signedAmount(amount, type) {
 }
 
 export function Transactions({ preview = false }) {
+  const { sessionReady } = useAuth();
   const data = useSyncExternalStore(subscribe, getSnapshot);
   const [today] = useState(() => new Date());
   const [filter, setFilter] = useState('all');
@@ -278,12 +327,11 @@ export function Transactions({ preview = false }) {
   }, [searchOpen]);
 
   useEffect(() => {
-    if (preview) return;
-    invalidateTransactions();
+    if (preview || !sessionReady) return;
     prefetchTransactions().catch(() => {
       // Keep the last list visible when revalidation fails.
     });
-  }, [preview]);
+  }, [preview, sessionReady]);
 
   useEffect(() => {
     if (!pendingUpdatedTransactionId ||
@@ -301,7 +349,7 @@ export function Transactions({ preview = false }) {
 
   const filteredTransactions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return (data?.transactions || []).filter((transaction) => {
+    return latestRows(data?.transactions || []).filter((transaction) => {
       if (filter !== 'all' && transaction.type !== filter) return false;
       if (!query) return true;
       const categoryName = getCategory(
@@ -348,7 +396,7 @@ export function Transactions({ preview = false }) {
   }
 
   function openEditFromRow(transaction, event) {
-    if (preview || isAnimatingRef.current || movedRef.current) return;
+    if (preview || transaction.pending || isAnimatingRef.current || movedRef.current) return;
     setOpeningTransaction(transaction);
     openAdd({ editId: transaction.id, x: event.clientX });
   }
@@ -478,6 +526,7 @@ export function Transactions({ preview = false }) {
         </header>
 
         <div className="transactions-list">
+          {!preview && <TransactionSaveError />}
           {data && filteredTransactions.length === 0 && (
             <p className="transactions-empty">{emptyMessage}</p>
           )}
@@ -510,9 +559,10 @@ export function Transactions({ preview = false }) {
                   return (
                     <div
                       className={`transactions-row${highlightedTransactionId === transaction.id ? ' is-updated' : ''}`}
-                      key={transaction.id}
+                      key={transaction.clientId || transaction.id}
                       role={preview ? undefined : 'button'}
-                      tabIndex={preview ? -1 : 0}
+                      aria-disabled={transaction.pending || undefined}
+                      tabIndex={preview || transaction.pending ? -1 : 0}
                       aria-label={preview ? undefined : `Edit transaction: ${transaction.description}, ${amount}`}
                       onClick={preview ? undefined : (event) => openEditFromRow(transaction, event)}
                       onKeyDown={preview ? undefined : (event) => {

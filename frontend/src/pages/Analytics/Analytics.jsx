@@ -6,6 +6,8 @@ import { getCategory } from '../../ui/categories.js';
 import { PILL_SPRING } from '../../ui/animationSprings.js';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
+import { useAuth } from '../../hooks/useAuth.js';
+import { onSnapshotUserChange } from '../../core/snapshot.js';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Analytics.css';
 
@@ -16,6 +18,12 @@ const listeners = new Set();
 let cacheVersion = 0;
 let requestVersion = 0;
 let skipNextDraw = false;
+
+onSnapshotUserChange(() => {
+  rangeCache.clear();
+  skipNextDraw = false;
+  invalidateAnalytics();
+});
 
 function subscribe(listener) {
   listeners.add(listener);
@@ -163,6 +171,7 @@ function buildDonutPaths(segments, total) {
 }
 
 export function Analytics({ preview = false }) {
+  const { sessionReady } = useAuth();
   useSyncExternalStore(subscribe, getCacheVersion, getCacheVersion);
   const reduceMotion = useReducedMotion();
   const [today] = useState(() => new Date());
@@ -194,7 +203,7 @@ export function Analytics({ preview = false }) {
   );
 
   useEffect(() => {
-    if (preview) return;
+    if (preview || !sessionReady) return;
     skipNextDraw = false;
     for (const spec of Object.values(rangeSpecs)) {
       loadRange(spec).catch((error) => {
@@ -203,10 +212,11 @@ export function Analytics({ preview = false }) {
         }
       });
     }
-  }, [preview, rangeSpecs]);
+  }, [preview, rangeSpecs, sessionReady]);
 
   useEffect(() => {
     rangeRef.current = range;
+    if (!sessionReady) return;
     const spec = rangeSpecs[range];
     loadRange(spec).then(() => {
       if (rangeRef.current === range && rangeSpecs[range].key === spec.key) {
@@ -218,7 +228,7 @@ export function Analytics({ preview = false }) {
         setRangeError(error.message || 'Could not load analytics');
       }
     });
-  }, [range, rangeSpecs]);
+  }, [range, rangeSpecs, sessionReady]);
 
   const categories = data?.categories || [];
   const segments = buildCategorySegments(categories);

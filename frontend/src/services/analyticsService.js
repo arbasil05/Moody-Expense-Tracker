@@ -32,6 +32,7 @@ export async function getOverview({ month, year }) {
     month: String(month),
     year: String(year),
     timeZone,
+    monthStart: new Date(year, month - 1, 1).toISOString(),
   });
   return fetchJson(`/analytics/overview?${params.toString()}`);
 }

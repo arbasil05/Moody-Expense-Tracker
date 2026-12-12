@@ -3,6 +3,8 @@ import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
 import { getCsrfToken } from '../../services/authService.js';
+import { beginTransactionWrite, setSaveError as publishSaveError } from '../../core/transactionWrites.js';
+import { useAuth } from '../../hooks/useAuth.js';
 import { getCategoriesByType, getCategory } from '../../ui/categories.js';
 import {
   loadLastUsedPaymentMethod,
@@ -14,13 +16,14 @@ import {
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
 import {
+  invalidateTransactions,
   markTransactionUpdated,
-  restoreCachedTransactions,
+  prefetchTransactions,
   Transactions,
   updateCachedTransaction,
 } from '../Transactions/Transactions.jsx';
 import { invalidateAnalytics, prefetchAnalytics } from '../Analytics/Analytics.jsx';
-import { applyOptimisticHomeOverviewUpdate, refreshHomeOverview } from '../../hooks/useDashboard.js';
+import { updateHomeForTransaction, refreshHomeOverview } from '../../hooks/useDashboard.js';
 import { swipeRoutes } from '../../nav/swipeRoutes.js';
 import './Add.css';
 
@@ -40,6 +43,7 @@ export function buildTransactionPayload({ type, amount, categoryId, note, paymen
 }
 
 export function Add({ preview = false, previewTransaction = null }) {
+  const { sessionReady } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -69,6 +73,7 @@ export function Add({ preview = false, previewTransaction = null }) {
   const [saveError, setSaveError] = useState('');
   const [revealing, setRevealing] = useState(false);
   const isSavingRef = useRef(false);
+  const pendingSaveRef = useRef(null);
   const saveButtonRef = useRef(null);
   const amountRef = useRef(null);
   const categoryRef = useRef(null);
@@ -122,7 +127,7 @@ export function Add({ preview = false, previewTransaction = null }) {
 
   useEffect(() => {
     let active = true;
-    if (!editId) return undefined;
+    if (!editId || !sessionReady) return undefined;
 
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
     fetch(`${baseUrl}/transactions/${encodeURIComponent(editId)}`, { credentials: 'include' })
@@ -164,7 +169,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       });
 
     return () => { active = false; };
-  }, [editId, location.state, setSearchParams]);
+  }, [editId, location.state, sessionReady, setSearchParams]);
 
   function setFormAmount(next) {
     if (editMode) setEditForm((current) => ({ ...current, amount: next }));
@@ -270,7 +275,7 @@ export function Add({ preview = false, previewTransaction = null }) {
     return () => window.removeEventListener('popstate', handlePopState, true);
   }, [editMode, originPath, preview]);
 
-  async function save() {
+  function save() {
     if (preview || isSavingRef.current || editLoading) return;
     const nextErrors = {};
     if (!validAmount) nextErrors.amount = 'Enter an amount greater than 0';
@@ -295,86 +300,47 @@ export function Add({ preview = false, previewTransaction = null }) {
       return;
     }
 
+    if (editMode && !editChanged) return;
+    const previous = editMode ? editingTransaction : null;
+    let payload;
     if (editMode) {
-      if (!editChanged) return;
-      const updates = { amount: amountPaise };
+      payload = { amount: amountPaise };
       if (!isInitialTransaction) {
-        if (formType !== editingTransaction.type) updates.type = formType;
-        if (formCategoryId !== editingTransaction.categoryId) updates.categoryId = formCategoryId;
-        if (formNote !== (editingTransaction.description || '')) {
-          updates.description = formNote.trim() || getCategory(formCategoryId, formType).label;
+        if (formType !== previous.type) payload.type = formType;
+        if (formCategoryId !== previous.categoryId) payload.categoryId = formCategoryId;
+        if (formNote !== (previous.description || '')) {
+          payload.description = formNote.trim() || getCategory(formCategoryId, formType).label;
         }
-        if (formPaymentMethod !== (editingTransaction.paymentMethod || '') && formPaymentMethod) {
-          updates.paymentMethod = formPaymentMethod;
+        if (formPaymentMethod !== (previous.paymentMethod || '') && formPaymentMethod) {
+          payload.paymentMethod = formPaymentMethod;
         }
-      }
-
-      const optimisticTransaction = { ...editingTransaction, ...updates };
-      const cacheSnapshot = updateCachedTransaction(optimisticTransaction);
-      const rollbackDashboard = applyOptimisticHomeOverviewUpdate(editingTransaction, optimisticTransaction);
-      isSavingRef.current = true;
-      isAnimatingRef.current = true;
-      setSaving(true);
-      try {
-        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-        const response = await fetch(`${baseUrl}/transactions/${encodeURIComponent(editingTransaction.id)}`, {
-          method: 'PATCH',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': getCsrfToken(),
-          },
-          body: JSON.stringify(updates),
-        });
-        const result = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(result?.message || 'Could not save this transaction.');
-        const updatedTransaction = result?.data?.transaction;
-        if (!updatedTransaction) throw new Error('The server did not return the updated transaction.');
-
-        updateCachedTransaction(updatedTransaction);
-        markTransactionUpdated(updatedTransaction.id);
-        invalidateAnalytics();
-        Promise.allSettled([refreshHomeOverview(), prefetchAnalytics()]).then((results) => {
-          if (results.some((item) => item.status === 'rejected')) {
-            setSaveError('Saved, but some totals could not refresh. Reload to verify.');
-          }
-        });
-      } catch (error) {
-        restoreCachedTransactions(cacheSnapshot);
-        rollbackDashboard();
-        isSavingRef.current = false;
-        isAnimatingRef.current = false;
-        setSaving(false);
-        setSaveError(error instanceof Error ? error.message : 'Could not save this transaction.');
-        return;
       }
     } else {
-      isSavingRef.current = true;
-      isAnimatingRef.current = true;
-      setSaving(true);
-      try {
-        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-        const response = await fetch(`${baseUrl}/transactions`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
-          body: JSON.stringify(buildTransactionPayload({
-            type: formType,
-            amount: formAmount,
-            categoryId: formCategoryId,
-            note: formNote,
-            paymentMethod: formPaymentMethod,
-          })),
-        });
-        if (!response.ok) throw new Error('Save failed');
-      } catch {
-        isSavingRef.current = false;
-        isAnimatingRef.current = false;
-        setSaving(false);
-        setSaveError("Couldn't save. Try again.");
-        return;
-      }
+      payload = buildTransactionPayload({
+        type: formType,
+        amount: formAmount,
+        categoryId: formCategoryId,
+        note: formNote,
+        paymentMethod: formPaymentMethod,
+      });
     }
+
+    const write = beginTransactionWrite();
+    const optimistic = {
+      ...previous,
+      ...payload,
+      id: previous?.id ?? `pending:${payload.clientId}`,
+      pending: true,
+    };
+    publishSaveError('');
+    updateCachedTransaction(previous?.id, optimistic);
+    const now = new Date();
+    updateHomeForTransaction({ previous, next: optimistic }, { now });
+    if (previous) markTransactionUpdated(previous.id);
+    pendingSaveRef.current = () => submitTransaction(write, previous, optimistic, payload, now);
+    isSavingRef.current = true;
+    isAnimatingRef.current = true;
+    setSaving(true);
     document.activeElement?.blur();
     const rect = saveButtonRef.current.getBoundingClientRect();
     buttonRect.current = {
@@ -390,6 +356,42 @@ export function Add({ preview = false, previewTransaction = null }) {
     setRevealing(true);
   }
 
+  async function submitTransaction(write, previous, optimistic, payload, now) {
+    try {
+      if (!sessionReady) throw new Error("Couldn't save. Try again.");
+      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+      const path = previous ? `/transactions/${encodeURIComponent(previous.id)}` : '/transactions';
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: previous ? 'PATCH' : 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => null);
+      const transaction = result?.data?.transaction;
+      if (!response.ok || !transaction) {
+        throw new Error(previous ? result?.message || 'Could not save this transaction.' : "Couldn't save. Try again.");
+      }
+      if (!write.isCurrent()) return;
+      updateCachedTransaction(optimistic.id, transaction);
+      updateHomeForTransaction({ previous: optimistic, next: transaction }, { confirmed: true, now });
+    } catch (error) {
+      if (!write.isCurrent()) return;
+      const remainingRows = updateCachedTransaction(optimistic.id, previous);
+      updateHomeForTransaction({ previous: optimistic, next: previous }, { remainingRows, now });
+      publishSaveError(previous && error instanceof Error && error.message !== 'Failed to fetch'
+        ? error.message : "Couldn't save. Try again.");
+    } finally {
+      if (write.finish() && sessionReady) {
+        invalidateTransactions();
+        invalidateAnalytics();
+        refreshHomeOverview({ force: true }).catch(() => {});
+        prefetchTransactions({ force: true }).catch(() => {});
+        prefetchAnalytics().catch(() => {});
+      }
+    }
+  }
+
   useEffect(() => {
     if (!revealing) return;
     vibrate(12);
@@ -402,6 +404,9 @@ export function Add({ preview = false, previewTransaction = null }) {
         else navigate('/');
       },
     });
+    const submit = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    submit?.();
     return () => animation.stop();
   }, [revealing, reduceMotion, reveal, navigate, editMode]);
 

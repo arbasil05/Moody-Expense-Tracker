@@ -354,12 +354,7 @@ export function AnimatedAmount({
     } else if (reducedMotion) {
       nextRoll = createRoll(target, target, id, 'static', !introPlayed);
     } else {
-      const introPending = !introPlayed && roll.kind === 'intro';
-      const kind = introPending ? 'intro' : 'small';
-      const start = introPending ? 0 : from;
-      nextRoll = kind === 'intro' && target === 0
-        ? createRoll(0, 0, id, 'static', true)
-        : createRoll(start, target, id, kind);
+      nextRoll = createRoll(from, target, id, 'small');
     }
 
     setRoll(nextRoll);
@@ -368,11 +363,12 @@ export function AnimatedAmount({
   }
 
   useLayoutEffect(() => {
+    if (shouldAnimate && roll.kind === 'intro') introPlayed = true;
     activeRollIdRef.current = roll.id;
     velocitiesRef.current.clear();
     settledPlacesRef.current.clear();
     filterRef.current?.setAttribute('stdDeviation', '0 0');
-  }, [roll.id]);
+  }, [roll.id, roll.kind, shouldAnimate]);
 
   useLayoutEffect(() => {
     latestTargetRef.current = target;

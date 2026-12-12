@@ -39,7 +39,7 @@ export function Onboarding() {
     setError('');
     try {
       savedUserRef.current = await saveOpeningBalance(skip ? 0 : Number(amount));
-      await refreshHomeOverview();
+      await refreshHomeOverview({ force: true });
       setReady(true);
     } catch {
       lockedRef.current = false;

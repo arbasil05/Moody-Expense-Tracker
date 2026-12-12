@@ -2,9 +2,22 @@ import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
 import { getCategory } from '../config/categories.js';
 import { AppError } from './authService.js';
-import { getMonthStartInTimeZone } from '../utils/dateRanges.js';
 
 const getTimezone = () => process.env.REPORTING_TIMEZONE || 'Asia/Kolkata';
+
+function resolveMonthStart(value, now) {
+  const parts = typeof value === 'string' &&
+    /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (parts) {
+    const [, year, month, day] = parts;
+    const date = new Date(value);
+    const daysInMonth = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+    if (Number(day) <= daysInMonth &&
+        date.getTime() >= Date.UTC(2000, 0, 1) &&
+        date.getTime() <= now.getTime() + 86_400_000) return date;
+  }
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+}
 
 function toObjectId(id) {
   return new mongoose.Types.ObjectId(id);
@@ -83,7 +96,7 @@ export async function getOverview(userId, query) {
   } catch {
     throw new AppError(400, 'Invalid timeZone');
   }
-  const monthStart = getMonthStartInTimeZone(now, timeZone);
+  const monthStart = resolveMonthStart(query.monthStart, now);
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -166,7 +179,7 @@ export async function getOverview(userId, query) {
     };
   };
 
-  const [current, previous, todayResult, allTime, incomeThisMonthResult] = await Promise.all([
+  const [current, previous, todayResult, allTime, monthResult] = await Promise.all([
     aggregatePeriod(start, end),
     aggregatePeriod(prevStart, prevEnd),
     Transaction.aggregate([
@@ -178,6 +191,7 @@ export async function getOverview(userId, query) {
       { $group: {
         _id: null,
         net: { $sum: { $cond: [{ $eq: ['$type', 'income'] }, '$amount', { $multiply: ['$amount', -1] }] } },
+        count: { $sum: 1 },
       } },
     ]),
     Transaction.aggregate([
@@ -186,11 +200,13 @@ export async function getOverview(userId, query) {
           userId: toObjectId(userId),
           deletedAt: null,
           isInitial: { $ne: true },
-          type: 'income',
           date: { $gte: monthStart, $lte: now },
         },
       },
-      { $group: { _id: null, amount: { $sum: '$amount' } } },
+      { $group: { _id: null,
+        income: { $sum: { $cond: [{ $eq: ['$type', 'income'] }, '$amount', 0] } },
+        spent: { $sum: { $cond: [{ $eq: ['$type', 'expense'] }, '$amount', 0] } },
+      } },
     ]),
   ]);
 
@@ -200,7 +216,10 @@ export async function getOverview(userId, query) {
     totalExpenses: current.totalExpenses,
     todaySpent: todayResult[0]?.amount || 0,
     balance: allTime[0]?.net ?? 0,
-    incomeThisMonth: incomeThisMonthResult[0]?.amount ?? 0,
+    inHand: allTime[0]?.net ?? 0,
+    incomeThisMonth: monthResult[0]?.income ?? 0,
+    spentThisMonth: monthResult[0]?.spent ?? 0,
+    hasTransactions: (allTime[0]?.count ?? 0) > 0,
     netBalance: current.netBalance,
     transactionCount: current.transactionCount,
     averageDailySpending: Math.round(current.totalExpenses / days),

@@ -48,6 +48,7 @@ export async function getCurrentUser() {
     method: 'GET',
     credentials: 'include',
   });
+  if (response.status >= 500) throw new Error('Could not restore the session');
   if (!response.ok) {
     return null;
   }

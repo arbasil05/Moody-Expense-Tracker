@@ -1,69 +1,83 @@
-import { useCallback, useEffect, useState } from 'react';
-import { getCategoryBreakdown, getOverview } from '../services/analyticsService.js';
+import { useSyncExternalStore } from 'react';
+import { getOverview } from '../services/analyticsService.js';
 
-let dashboardCache = null;
+import {
+  getSnapshotUserId, onSnapshotUserChange, readHomeSnapshot, writeHomeSnapshot,
+} from '../core/snapshot.js';
 
-function balanceValue(transaction) {
-  return transaction.type === 'income' ? transaction.amount : -transaction.amount;
+import { applyChange, transactionReadRevision } from '../core/transactionWrites.js';
+
+let dashboardCache = readHomeSnapshot();
+let confirmedTransactions = dashboardCache?.hasTransactions;
+let loading = !dashboardCache;
+let pending = null;
+let scope = 0;
+const listeners = new Set();
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-function isInMonth(transaction, month, year) {
-  const date = new Date(transaction.date);
-  return date.getMonth() + 1 === month && date.getFullYear() === year;
+function notify() {
+  listeners.forEach((listener) => listener());
 }
 
-function isToday(transaction, now) {
-  const date = new Date(transaction.date);
-  return date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
+onSnapshotUserChange(() => {
+  scope += 1;
+  pending = null;
+  dashboardCache = readHomeSnapshot();
+  loading = !dashboardCache;
+  confirmedTransactions = dashboardCache?.hasTransactions;
+  notify();
+});
+
+const dayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+
+export function updateHomeForTransaction(change, { remainingRows, confirmed, now = new Date() } = {}) {
+  if (confirmed) confirmedTransactions = true;
+  if (!dashboardCache) return;
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const today = dayFormatter.format(now);
+  const todayAmount = (row) => row && !row.isInitial && row.type === 'expense' &&
+    dayFormatter.format(new Date(row.date)) === today ? row.amount : 0;
+  const summary = applyChange(dashboardCache, change, monthStart);
+  summary.todaySpent += todayAmount(change.next) - todayAmount(change.previous);
+  if (remainingRows !== undefined) {
+    summary.hasTransactions = Boolean(confirmedTransactions || remainingRows);
+  }
+  dashboardCache = summary;
+  writeHomeSnapshot(summary);
+  notify();
 }
 
-export function applyOptimisticHomeOverviewUpdate(previous, next) {
-  if (!dashboardCache) return () => {};
-  const originalCache = dashboardCache;
-  const { month, year } = originalCache;
-  const now = new Date();
-  const overview = {
-    ...originalCache.overview,
-    balance: originalCache.overview.balance + balanceValue(next) - balanceValue(previous),
-  };
-
-  if (isInMonth(previous, month, year) && !previous.isInitial) {
-    if (previous.type === 'expense') overview.totalExpenses -= previous.amount;
-    else {
-      overview.totalIncome -= previous.amount;
-      overview.incomeThisMonth = Math.max(0, (overview.incomeThisMonth || 0) - previous.amount);
-    }
-  }
-  if (isInMonth(next, month, year) && !next.isInitial) {
-    if (next.type === 'expense') overview.totalExpenses += next.amount;
-    else {
-      overview.totalIncome += next.amount;
-      overview.incomeThisMonth = (overview.incomeThisMonth || 0) + next.amount;
-    }
-  }
-
-  if (isToday(previous, now) && !previous.isInitial && previous.type === 'expense') {
-    overview.todaySpent -= previous.amount;
-  }
-  if (isToday(next, now) && !next.isInitial && next.type === 'expense') {
-    overview.todaySpent += next.amount;
-  }
-
-  dashboardCache = { ...originalCache, overview };
-  const optimisticCache = dashboardCache;
-  return () => {
-    if (dashboardCache === optimisticCache) dashboardCache = originalCache;
-  };
-}
-
-export async function refreshHomeOverview() {
+export async function refreshHomeOverview({ force = false } = {}) {
+  const userId = getSnapshotUserId();
+  const revision = transactionReadRevision();
+  if (!userId || revision === null) return;
+  if (pending && !force) return pending;
+  const requestScope = ++scope;
   const now = new Date();
   const month = now.getMonth() + 1;
   const year = now.getFullYear();
-  const overview = await getOverview({ month, year });
-  dashboardCache = { month, year, overview, breakdown: dashboardCache?.breakdown || [] };
+  pending = getOverview({ month, year }).then((overview) => {
+    if (scope !== requestScope || transactionReadRevision() !== revision) return;
+    dashboardCache = {
+      inHand: overview.inHand ?? overview.balance,
+      spentThisMonth: overview.spentThisMonth ?? overview.totalExpenses,
+      incomeThisMonth: overview.incomeThisMonth,
+      hasTransactions: overview.hasTransactions,
+      todaySpent: overview.todaySpent,
+    };
+    confirmedTransactions = dashboardCache.hasTransactions;
+    writeHomeSnapshot(dashboardCache);
+  }).finally(() => {
+    if (scope !== requestScope) return;
+    pending = null;
+    loading = false;
+    notify();
+  });
+  return pending;
 }
 
 export function formatInrFromPaise(paise) {
@@ -75,96 +89,13 @@ export function formatInrFromPaise(paise) {
   }).format(rupees);
 }
 
-export function useDashboard(initialDate = new Date(), preview = false) {
-  const [month, setMonth] = useState(initialDate.getMonth() + 1);
-  const [year, setYear] = useState(initialDate.getFullYear());
-  const cached = dashboardCache?.month === month && dashboardCache?.year === year
-    ? dashboardCache : null;
-  const [overview, setOverview] = useState(cached?.overview ?? null);
-  const [breakdown, setBreakdown] = useState(cached?.breakdown ?? []);
-  const [isLoading, setIsLoading] = useState(!cached);
-  const [error, setError] = useState('');
-
-  const loadDashboard = useCallback(async () => {
-    setIsLoading(!(dashboardCache?.month === month && dashboardCache?.year === year));
-    setError('');
-    try {
-      const [ov, cb] = await Promise.all([
-        getOverview({ month, year }),
-        getCategoryBreakdown({ month, year, type: 'expense' }),
-      ]);
-      setOverview(ov);
-      setBreakdown(cb?.breakdown || []);
-      dashboardCache = { month, year, overview: ov, breakdown: cb?.breakdown || [] };
-    } catch (err) {
-      setError(err.message || 'Failed to load dashboard');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [month, year]);
-
-  useEffect(() => {
-    if (preview) return;
-    loadDashboard();
-  }, [loadDashboard, preview]);
-
-  useEffect(() => {
-    if (preview) return undefined;
-
-    const refreshForCurrentMonth = () => {
-      if (document.visibilityState !== 'visible') return;
-      const now = new Date();
-      const currentMonth = now.getMonth() + 1;
-      const currentYear = now.getFullYear();
-      if (currentMonth !== month || currentYear !== year) {
-        setOverview((current) => current
-          ? { ...current, incomeThisMonth: 0 }
-          : current);
-        setMonth(currentMonth);
-        setYear(currentYear);
-      } else {
-        loadDashboard();
-      }
-    };
-
-    let timer;
-    const scheduleMonthRefresh = () => {
-      const now = new Date();
-      const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      timer = setTimeout(() => {
-        refreshForCurrentMonth();
-        scheduleMonthRefresh();
-      }, Math.max(0, nextMonth.getTime() - now.getTime() + 25));
-    };
-
-    scheduleMonthRefresh();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') refreshForCurrentMonth();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [loadDashboard, month, preview, year]);
-
-  const totalSpent = overview?.totalExpenses ?? 0;
-  const todaySpent = overview?.todaySpent ?? 0;
-  const balance = overview?.balance ?? 0;
-  const incomeThisMonth = overview?.incomeThisMonth ?? 0;
+export function useDashboard() {
+  const overview = useSyncExternalStore(subscribe, () => dashboardCache);
+  const isLoading = useSyncExternalStore(subscribe, () => loading);
   return {
-    month,
-    year,
-    currentDay: initialDate.getDate(),
-    setMonth,
-    setYear,
-    totalSpent,
-    todaySpent,
-    balance,
-    incomeThisMonth,
-    breakdown,
+    totalSpent: overview?.spentThisMonth ?? 0,
+    todaySpent: overview?.todaySpent ?? 0,
+    balance: overview?.inHand ?? 0,
     isLoading,
-    error,
-    refresh: loadDashboard,
   };
 }
