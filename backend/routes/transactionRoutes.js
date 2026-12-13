@@ -16,6 +16,11 @@ const paymentMethodEnum = z.enum(PAYMENT_METHOD_IDS, {
   error: 'Payment method must be upi, card, or cash',
 });
 const typeEnum = z.enum(['income', 'expense']);
+const repeatFields = {
+  repeat: z.boolean().optional(),
+  tzOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+  timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+};
 
 const createTransactionSchema = z.object({
   type: typeEnum,
@@ -29,6 +34,7 @@ const createTransactionSchema = z.object({
   paymentMethod: paymentMethodEnum.optional(),
   notes: z.string().trim().max(1000).optional().default(''),
   clientId: z.string().uuid('clientId must be a valid UUID'),
+  ...repeatFields,
 });
 
 const updateTransactionSchema = z
@@ -43,6 +49,7 @@ const updateTransactionSchema = z
     description: z.string().trim().min(1, 'Description cannot be empty').max(100).optional(),
     paymentMethod: paymentMethodEnum.optional(),
     notes: z.string().trim().max(100).optional(),
+    ...repeatFields,
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {

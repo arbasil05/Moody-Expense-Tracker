@@ -413,7 +413,8 @@
   text-overflow: ellipsis;
 }
 
-.transactions-payment svg {
+.transactions-payment svg,
+.transactions-repeat-icon {
   flex: 0 0 13px;
   width: 13px;
   height: 13px;

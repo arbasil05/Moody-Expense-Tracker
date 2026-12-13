@@ -1,6 +1,7 @@
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
 const accountKey = 'expense:snapshot:account';
 const summaryKey = (id) => `expense:snapshot:home:${id}`;
+const recurringKey = (id) => `expense:snapshot:recurring:${id}`;
 const accountListeners = new Set();
 let activeId = null;
 let database;
@@ -65,12 +66,23 @@ export function setSnapshotAccount(user) {
   const previous = activeId ?? read(accountKey)?.userId;
   if (previous && previous !== next) {
     write(summaryKey(previous), null);
+    write(recurringKey(previous), null);
     transactionStorage('readwrite', (store) => store.delete(previous)).catch(() => {});
   }
   write(accountKey, user?.onboarded && next ? { version: SNAPSHOT_VERSION, userId: next } : null);
   if (activeId !== next) {
     activeId = next;
     accountListeners.forEach((listener) => listener());
+  }
+}
+
+export function readRecurringSnapshot(userId) {
+  return unpack(read(recurringKey(userId)), userId);
+}
+
+export function writeRecurringSnapshot(userId, value) {
+  if (userId === activeId) {
+    write(recurringKey(userId), { version: SNAPSHOT_VERSION, userId, value });
   }
 }
 

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { getOverview } from '../services/analyticsService.js';
+import { invalidateTransactions, prefetchTransactions } from '../pages/Transactions/Transactions.jsx';
 
 import {
   getSnapshotUserId, onSnapshotUserChange, readHomeSnapshot, writeHomeSnapshot,
@@ -71,6 +72,10 @@ export async function refreshHomeOverview({ force = false } = {}) {
     };
     confirmedTransactions = dashboardCache.hasTransactions;
     writeHomeSnapshot(dashboardCache);
+    if (overview.recurringCreated > 0) {
+      invalidateTransactions();
+      prefetchTransactions({ force: true }).catch(() => {});
+    }
   }).finally(() => {
     if (scope !== requestScope) return;
     pending = null;

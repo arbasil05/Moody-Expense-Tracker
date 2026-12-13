@@ -28,11 +28,15 @@ async function fetchJson(path) {
 
 export async function getOverview({ month, year }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, '0')).join('-');
   const params = new URLSearchParams({
     month: String(month),
     year: String(year),
     timeZone,
     monthStart: new Date(year, month - 1, 1).toISOString(),
+    today,
   });
   return fetchJson(`/analytics/overview?${params.toString()}`);
 }

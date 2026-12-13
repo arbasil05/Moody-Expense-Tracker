@@ -22,6 +22,33 @@
   align-items: stretch;
 }
 
+.add-page.is-keyboard-open {
+  top: var(--add-visible-top);
+  bottom: auto;
+  height: var(--add-visible-height);
+  min-height: 0;
+  align-items: flex-start;
+  overflow-y: auto;
+}
+
+.add-recurring-button {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #0b1220;
+  cursor: pointer;
+}
+
+.add-recurring-button svg { width: 23px; height: 23px; }
+
 .add-editing-label {
   align-self: center;
   margin: 0 0 10px;
@@ -368,6 +395,80 @@
 .add-note::placeholder {
   color: #64748b;
 }
+
+.add-repeat-row {
+  position: relative;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #cbd5e1;
+  color: #0b1220;
+  font-size: 15px;
+}
+
+.add-repeat-icon {
+  width: 16px;
+  height: 16px;
+  color: #64748b;
+}
+
+.add-repeat-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #0b1220;
+  font: inherit;
+  cursor: pointer;
+}
+
+.add-repeat-value:disabled { cursor: default; }
+
+.add-repeat-value svg,
+.add-repeat-options svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #475569;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.add-payment-menu.add-repeat-options {
+  width: min(310px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 8%);
+}
+
+.add-repeat-options button {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #0b1220;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.add-repeat-options button:is(.selected, :hover, :focus-visible) { background: #e8edf4; }
 
 .add-amount-input {
   position: absolute;

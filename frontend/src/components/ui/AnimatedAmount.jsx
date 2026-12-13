@@ -295,7 +295,7 @@ function RollingDigit({
     <span className="animated-digit-window" ref={windowRef} aria-hidden="true">
       <motion.span
         className="animated-digit-strip"
-        style={{ y, scaleY: stretch, filter: USE_GHOST_BLUR_FALLBACK ? 'none' : `url(#${filterId})` }}
+        style={{ y, scaleY: stretch, filter: !intensity || USE_GHOST_BLUR_FALLBACK ? 'none' : `url(#${filterId})` }}
       >
         <DigitStrip />
       </motion.span>
@@ -322,11 +322,12 @@ function RollingDigit({
 export function AnimatedAmount({
   value,
   animate: shouldAnimate = true,
+  changeOnly = false,
   onRollComplete,
 }) {
   const target = toWholeRupees(value);
   const [roll, setRoll] = useState(() => {
-    const plan = getInitialRoll(target, shouldAnimate);
+    const plan = getInitialRoll(target, shouldAnimate && !changeOnly);
     return createRoll(plan.from, target, 0, plan.kind, plan.markIntro);
   });
   const [previousTarget, setPreviousTarget] = useState(target);
@@ -372,17 +373,17 @@ export function AnimatedAmount({
 
   useLayoutEffect(() => {
     latestTargetRef.current = target;
-    shouldAnimateRef.current = shouldAnimate;
-  }, [shouldAnimate, target]);
+    shouldAnimateRef.current = shouldAnimate && !changeOnly;
+  }, [changeOnly, shouldAnimate, target]);
 
   useEffect(() => {
-    if (!shouldAnimate || roll.to !== target) return;
+    if (changeOnly || !shouldAnimate || roll.to !== target) return;
     if (reducedMotion || roll.kind === 'static') {
       if (roll.markIntro || roll.kind === 'intro' || !introPlayed) introPlayed = true;
       lastShownValue = target;
       onRollComplete?.(target);
     }
-  }, [onRollComplete, reducedMotion, roll, shouldAnimate, target]);
+  }, [changeOnly, onRollComplete, reducedMotion, roll, shouldAnimate, target]);
 
   useEffect(() => {
     const token = {};
@@ -460,7 +461,7 @@ export function AnimatedAmount({
 
   return (
     <>
-      {!USE_GHOST_BLUR_FALLBACK && (
+      {!changeOnly && !USE_GHOST_BLUR_FALLBACK && (
         <svg className="animated-amount-filter" aria-hidden="true" focusable="false">
           <defs>
             <filter
@@ -496,9 +497,9 @@ export function AnimatedAmount({
               direction={roll.direction}
               rollId={roll.id}
               duration={roll.duration}
-              intensity={roll.intensity}
+              intensity={changeOnly ? 0 : roll.intensity}
               totalDigits={digitCount}
-              shouldBounce={roll.hasChanged}
+              shouldBounce={!changeOnly && roll.hasChanged}
               kind={roll.kind}
               onVelocity={onVelocity}
               onAnimationStart={onAnimationStart}

@@ -8,7 +8,6 @@ const transactionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'User ID is required'],
-      index: true,
     },
     type: {
       type: String,
@@ -63,6 +62,8 @@ const transactionSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    recurringRuleId: { type: mongoose.Schema.Types.ObjectId, ref: 'RecurringRule' },
+    dueDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
     clientId: {
       type: String,
       required: [true, 'Client ID is required'],
@@ -93,10 +94,14 @@ transactionSchema.pre('validate', function validateCategory() {
 
 transactionSchema.index({ userId: 1, clientId: 1 }, { unique: true });
 transactionSchema.index(
-  { userId: 1 },
-  { unique: true, partialFilterExpression: { isInitial: true } },
+  { userId: 1, isInitial: 1 },
+  { name: 'one_opening_balance_per_user', unique: true, partialFilterExpression: { isInitial: true } },
 );
 transactionSchema.index({ userId: 1, deletedAt: 1, date: -1 });
+transactionSchema.index(
+  { userId: 1, recurringRuleId: 1, dueDate: 1 },
+  { unique: true, partialFilterExpression: { recurringRuleId: { $exists: true } } },
+);
 
 const Transaction = mongoose.model('Transaction', transactionSchema);
 

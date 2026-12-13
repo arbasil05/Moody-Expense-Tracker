@@ -5,10 +5,13 @@ import express from 'express';
 import helmet from 'helmet';
 import { connectDB } from './config/db.js';
 import { errorHandler } from './middleware/authMiddleware.js';
+import RecurringRule from './models/RecurringRule.js';
+import Transaction from './models/Transaction.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
+import recurringRoutes from './routes/recurringRoutes.js';
 
 dotenv.config();
 
@@ -60,6 +63,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
 app.use('/api/v1/settings', settingsRoutes);
 app.use('/api/v1/transactions', transactionRoutes);
+app.use('/api/v1/recurring', recurringRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
@@ -73,6 +77,7 @@ app.use(errorHandler);
 const PORT = Number(process.env.PORT) || 5000;
 
 await connectDB();
+await Promise.all([RecurringRule.init(), Transaction.init()]);
 
 if (!process.env.VERCEL) {
   app.listen(PORT, () => {

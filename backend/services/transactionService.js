@@ -1,8 +1,10 @@
 import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
+import RecurringRule from '../models/RecurringRule.js';
 import { CATEGORY_BY_ID } from '../config/categories.js';
 import { getPaymentMethod } from '../config/paymentMethods.js';
 import { AppError } from './authService.js';
+import { attachRecurringRule, nextMonthlyDueDate } from './recurringService.js';
 
 function assertValidObjectId(id, label = 'Transaction ID') {
   if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -14,7 +16,7 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function sanitizeTransaction(doc) {
+function sanitizeTransaction(doc, rule) {
   return {
     id: doc._id.toString(),
     type: doc.type,
@@ -26,9 +28,22 @@ function sanitizeTransaction(doc) {
     notes: doc.notes,
     clientId: doc.clientId,
     isInitial: doc.isInitial === true,
+    recurringRuleId: doc.recurringRuleId?.toString(),
+    dueDate: doc.dueDate,
+    isRecurring: Boolean(rule?.active),
+    canEditRepeat: !doc.isInitial && (!doc.recurringRuleId || rule?.sourceTransactionId.equals(doc._id) === true),
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
+}
+
+async function serializeTransactions(userId, transactions) {
+  const ids = transactions.flatMap((transaction) => transaction.recurringRuleId ? [transaction.recurringRuleId] : []);
+  const rules = ids.length
+    ? await RecurringRule.find({ userId, _id: { $in: ids } }).select('active sourceTransactionId').lean()
+    : [];
+  const byId = new Map(rules.map((rule) => [rule._id.toString(), rule]));
+  return transactions.map((doc) => sanitizeTransaction(doc, byId.get(doc.recurringRuleId?.toString())));
 }
 
 function assertValidCategoryForTransaction(categoryId, transactionType, isInitial = false) {
@@ -53,7 +68,7 @@ function assertValidCategoryForTransaction(categoryId, transactionType, isInitia
  * Create a new transaction for the authenticated user.
  * Prevents duplicate transactions using clientId.
  */
-export async function createTransaction(userId, data) {
+export async function createTransaction(userId, { repeat, tzOffsetMinutes, timeOfDay, ...data }) {
   assertValidCategoryForTransaction(data.categoryId, data.type, data.isInitial === true);
 
   const existing = await Transaction.findOne({ userId, clientId: data.clientId });
@@ -61,12 +76,14 @@ export async function createTransaction(userId, data) {
     throw new AppError(409, 'Transaction with this clientId already exists');
   }
 
-  const transaction = await Transaction.create({
-    ...data,
-    userId,
+  const fields = { ...data, userId };
+  if (!repeat) return sanitizeTransaction(await Transaction.create(fields));
+  if (data.isInitial) throw new AppError(400, 'Opening balances cannot repeat');
+  return mongoose.connection.transaction(async (session) => {
+    const transaction = new Transaction(fields);
+    const rule = await attachRecurringRule(transaction, { tzOffsetMinutes, timeOfDay }, session);
+    return sanitizeTransaction(transaction, rule);
   });
-
-  return sanitizeTransaction(transaction);
 }
 
 /**
@@ -142,7 +159,7 @@ export async function getTransactions(userId, query) {
   ]);
 
   return {
-    transactions: docs.map(sanitizeTransaction),
+    transactions: await serializeTransactions(userId, docs),
     pagination: {
       total,
       page: pageNum,
@@ -163,13 +180,14 @@ export async function getTransactionById(userId, id) {
     throw new AppError(404, 'Transaction not found');
   }
 
-  return sanitizeTransaction(transaction);
+  const [result] = await serializeTransactions(userId, [transaction]);
+  return result;
 }
 
 /**
  * Update a non-deleted transaction by ID for the authenticated user.
  */
-export async function updateTransaction(userId, id, data) {
+export async function updateTransaction(userId, id, { repeat, tzOffsetMinutes, timeOfDay, ...data }) {
   assertValidObjectId(id);
 
   if (data.type !== undefined && !['income', 'expense'].includes(data.type)) {
@@ -191,27 +209,58 @@ export async function updateTransaction(userId, id, data) {
     throw new AppError(400, 'Payment method must be upi, card, or cash');
   }
 
-  const existing = await Transaction.findOne({ _id: id, userId, deletedAt: null });
-  if (!existing) {
-    throw new AppError(404, 'Transaction not found');
-  }
-  if (existing.isInitial && Object.keys(data).some((field) => field !== 'amount')) {
-    throw new AppError(400, 'Only the amount of an opening balance transaction can be updated');
+  if (repeat === undefined && !Object.keys(data).length) {
+    throw new AppError(400, 'At least one field must be provided for update');
   }
 
-  if (data.categoryId !== undefined || data.type !== undefined) {
-    const targetCategoryId = data.categoryId ?? existing.categoryId.toString();
-    const targetType = data.type ?? existing.type;
-    assertValidCategoryForTransaction(targetCategoryId, targetType, existing.isInitial === true);
+  async function update(session) {
+    const existing = await Transaction.findOne({ _id: id, userId, deletedAt: null }).session(session);
+    if (!existing) {
+      throw new AppError(404, 'Transaction not found');
+    }
+    if (existing.isInitial && (repeat !== undefined || Object.keys(data).some((field) => field !== 'amount'))) {
+      throw new AppError(400, 'Only the amount of an opening balance transaction can be updated');
+    }
+
+    if (data.categoryId !== undefined || data.type !== undefined) {
+      const targetCategoryId = data.categoryId ?? existing.categoryId.toString();
+      const targetType = data.type ?? existing.type;
+      assertValidCategoryForTransaction(targetCategoryId, targetType, existing.isInitial === true);
+    }
+    if (repeat === undefined) {
+      const transaction = await Transaction.findOneAndUpdate(
+        { _id: id, userId, deletedAt: null },
+        { $set: data },
+        { new: true, runValidators: true },
+      );
+      if (!transaction) throw new AppError(404, 'Transaction not found');
+      const [result] = await serializeTransactions(userId, [transaction]);
+      return result;
+    }
+
+    let rule = existing.recurringRuleId
+      ? await RecurringRule.findOne({ userId, _id: existing.recurringRuleId }).session(session) : null;
+    if (existing.recurringRuleId && !rule?.sourceTransactionId.equals(existing._id)) {
+      throw new AppError(400, 'Change repeat on the original transaction');
+    }
+    existing.set(data);
+    if (repeat && !rule) {
+      rule = await attachRecurringRule(existing, { tzOffsetMinutes, timeOfDay }, session);
+    } else {
+      if (rule && rule.active !== repeat) {
+        rule.active = repeat;
+        if (repeat) {
+          const today = new Date(Date.now() + rule.tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
+          if (rule.nextDueDate <= today) rule.nextDueDate = nextMonthlyDueDate(today, rule.anchorDay);
+        }
+        await rule.save({ session });
+      }
+      await existing.save({ session });
+    }
+    return sanitizeTransaction(existing, rule);
   }
 
-  const transaction = await Transaction.findOneAndUpdate(
-    { _id: id, userId, deletedAt: null },
-    { $set: data },
-    { new: true, runValidators: true }
-  );
-
-  return sanitizeTransaction(transaction);
+  return repeat === undefined ? update(null) : mongoose.connection.transaction(update);
 }
 
 /**

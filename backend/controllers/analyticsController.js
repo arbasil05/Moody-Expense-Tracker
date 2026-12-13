@@ -8,11 +8,13 @@ import {
   getRangeAnalytics,
   getTrends,
 } from '../services/analyticsService.js';
+import { ensureRecurringUpToDate, resolveTodayLocal } from '../services/recurringService.js';
 
 export async function overview(req, res, next) {
   try {
+    const recurringCreated = await ensureRecurringUpToDate(req.user._id, resolveTodayLocal(req.query.today));
     const data = await getOverview(req.user._id, req.query);
-    res.status(200).json({ success: true, data });
+    res.status(200).json({ success: true, data: { ...data, recurringCreated } });
   } catch (error) {
     next(error);
   }

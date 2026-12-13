@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { useLocation, useNavigate, useOutlet, useSearchParams } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
 import { getCsrfToken } from '../../services/authService.js';
 import { beginTransactionWrite, setSaveError as publishSaveError } from '../../core/transactionWrites.js';
 import { useAuth } from '../../hooks/useAuth.js';
 import { AMOUNT_DEBOUNCE } from '../../judge/toastConfig.js';
-import { offerToast, prepareSaveToast, setToastDropdown, startToastTransition } from '../../judge/toastStore.js';
+import { endToastTransition, offerToast, prepareSaveToast, setToastDropdown, startToastTransition } from '../../judge/toastStore.js';
 import { getCategoriesByType, getCategory } from '../../ui/categories.js';
+import { suggestedCategory } from '../../ui/expenseIcons.js';
 import {
   loadLastUsedPaymentMethod,
   TransactionAmountPayment,
   TransactionCategoryChips,
   TransactionNoteInput,
+  TransactionRepeatPicker,
   TransactionTypeToggle,
 } from '../../components/transactions/TransactionFields.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
@@ -49,11 +51,12 @@ export function Add({ preview = false, previewTransaction = null }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const editId = searchParams.get('edit');
+  const editId = location.pathname === '/add' ? searchParams.get('edit') : null;
   const originPath = location.state?.from === '/transactions'
     ? '/transactions' : location.state?.from === '/' ? '/' : editId ? '/transactions' : '/';
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
+  const addPageRef = useRef(null);
   const amountInputRef = useRef(null);
   const isEditHistoryEntryRef = useRef(false);
   const returnFromEditRef = useRef(false);
@@ -62,8 +65,12 @@ export function Add({ preview = false, previewTransaction = null }) {
   const editHistoryUrlRef = useRef('');
   const playTransitionRef = useRef(null);
   const returnToOriginRef = useRef(null);
-  const [categoryId, setCategoryId] = useState('food');
+  const [categoryId, setCategoryId] = useState(null);
   const [note, setNote] = useState('');
+  const [repeat, setRepeat] = useState(false);
+  const recurringButton = useRef(null);
+  const recurringPage = useOutlet(recurringButton);
+  const recurringOpen = !preview && Boolean(recurringPage);
   const [paymentMethod, setPaymentMethod] = useState(loadLastUsedPaymentMethod);
   const [paymentMenuOpen, setPaymentMenuOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState(null);
@@ -108,9 +115,12 @@ export function Add({ preview = false, previewTransaction = null }) {
   const formAmount = editMode ? editForm.amount : previewMode
     ? String(previewTransaction.amount / 100) : amount;
   const formCategoryId = editMode ? editForm.categoryId
-    : previewMode ? previewTransaction.categoryId : categoryId;
+    : previewMode ? previewTransaction.categoryId : suggestedCategory(type, note, categoryId);
   const formNote = editMode ? editForm.note
     : previewMode ? previewTransaction.description || '' : note;
+  const formRepeat = editMode ? editForm.repeat
+    : previewMode ? previewTransaction.isRecurring === true : repeat;
+  const canEditRepeat = !isInitialTransaction && (!editMode || editingTransaction.canEditRepeat !== false);
   const formPaymentMethod = editMode ? editForm.paymentMethod
     : previewMode ? previewTransaction.paymentMethod || '' : paymentMethod;
   const amountRupees = Number(formAmount);
@@ -131,6 +141,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       formType !== editingTransaction.type ||
       formCategoryId !== editingTransaction.categoryId ||
       formNote !== (editingTransaction.description || '') ||
+      (canEditRepeat && formRepeat !== (editingTransaction.isRecurring === true)) ||
       formPaymentMethod !== (editingTransaction.paymentMethod || '')
     ))
   );
@@ -160,6 +171,7 @@ export function Add({ preview = false, previewTransaction = null }) {
           categoryId: transaction.categoryId,
           paymentMethod: transaction.paymentMethod || '',
           note: transaction.description || '',
+          repeat: transaction.isRecurring === true,
         });
       })
       .catch((error) => {
@@ -204,7 +216,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       }));
     } else {
       setType(next);
-      setCategoryId(getCategoriesByType(next)[0]?.id || '');
+      setCategoryId(null);
     }
   }
 
@@ -240,7 +252,7 @@ export function Add({ preview = false, previewTransaction = null }) {
     swipeRoutesForPage,
     swipePreviews,
     {
-      blockSelector: 'input, textarea, .add-save, .add-payment-control, .add-payment-menu',
+      blockSelector: 'input, textarea, .add-repeat-row, .add-save, .add-payment-control, .add-payment-menu',
       canSwipeUp: () => !paymentMenuOpen,
       onCommit: () => {
         if (document.activeElement?.matches('input, textarea')) document.activeElement.blur();
@@ -284,6 +296,44 @@ export function Add({ preview = false, previewTransaction = null }) {
     window.addEventListener('popstate', handlePopState, true);
     return () => window.removeEventListener('popstate', handlePopState, true);
   }, [editMode, originPath, preview]);
+
+  useEffect(() => {
+    if (!recurringOpen) return;
+    addPageRef.current.inert = true;
+    startToastTransition();
+  }, [recurringOpen]);
+
+  useEffect(() => {
+    if (preview || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const page = addPageRef.current;
+    function fitKeyboard() {
+      const field = document.activeElement;
+      const open = window.innerHeight - viewport.height > 120 &&
+        page.contains(field) && field.matches('input, textarea');
+      page.classList.toggle('is-keyboard-open', open);
+      if (!open) return;
+      page.style.setProperty('--add-visible-height', `${viewport.height}px`);
+      page.style.setProperty('--add-visible-top', `${viewport.offsetTop}px`);
+      field.scrollIntoView({ block: 'nearest' });
+    }
+    viewport.addEventListener('resize', fitKeyboard);
+    return () => viewport.removeEventListener('resize', fitKeyboard);
+  }, [preview]);
+
+  function openRecurring(event) {
+    if (addPageRef.current.inert || isAnimatingRef.current || paymentMenuOpen || isSavingRef.current) return;
+    const button = event.currentTarget.getBoundingClientRect();
+    const origin = { x: button.left + button.width / 2, y: button.top + button.height / 2 };
+    document.activeElement?.blur();
+    navigate('/add/recurring-payments', { state: { from: '/add', origin } });
+  }
+
+  function onDropdownOpenChange(open) {
+    if (!preview) setToastDropdown(open);
+    paymentMenuOpenRef.current = open;
+    setPaymentMenuOpen(open);
+  }
 
   function save() {
     if (preview || isSavingRef.current || editLoading) return;
@@ -335,6 +385,15 @@ export function Add({ preview = false, previewTransaction = null }) {
       });
     }
 
+    if (editMode && canEditRepeat && formRepeat !== (previous.isRecurring === true)) payload.repeat = formRepeat;
+    if (!editMode && formRepeat) payload.repeat = true;
+    if (payload.repeat === true) {
+      const localTime = new Date();
+      payload.tzOffsetMinutes = -localTime.getTimezoneOffset();
+      payload.timeOfDay = [localTime.getHours(), localTime.getMinutes()]
+        .map((part) => String(part).padStart(2, '0')).join(':');
+    }
+
     const write = beginTransactionWrite();
     startToastTransition();
     const notifySaved = prepareSaveToast(editMode ? originPath : '/');
@@ -344,6 +403,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       ...payload,
       id: previous?.id ?? `pending:${payload.clientId}`,
       pending: true,
+      isRecurring: formRepeat,
     };
     publishSaveError('');
     updateCachedTransaction(previous?.id, optimistic);
@@ -428,17 +488,30 @@ export function Add({ preview = false, previewTransaction = null }) {
   }, [revealing, reduceMotion, reveal, navigate, editMode]);
 
   return (
+    <>
     <motion.main
+      ref={addPageRef}
       className="add-page"
       style={{ pointerEvents: preview ? 'none' : undefined }}
-      inert={preview ? true : undefined}
+      inert={preview || undefined}
       {...(preview ? {} : gestureProps)}
-      onClick={(event) => {
-        if (!preview && !isSavingRef.current && !event.target.closest('button, input, textarea')) {
-          amountInputRef.current?.focus();
+      onPointerDownCapture={(event) => {
+        if (preview) return;
+        gestureProps.onPointerDownCapture(event);
+        const input = amountInputRef.current;
+        if (input && document.activeElement === input && !event.target.closest('.add-amount')) {
+          input.blur();
         }
       }}
     >
+      {!editId && !previewTransaction && (
+        <button ref={recurringButton} className="add-recurring-button" type="button"
+          aria-label="Manage recurring payments" disabled={preview || saving || paymentMenuOpen}
+          onClick={openRecurring}
+        >
+          <svg aria-hidden="true"><use href="/icons.svg#calendar-icon" /></svg>
+        </button>
+      )}
       <motion.div className="add-save-content" style={{ opacity: saveOpacity }}>
         <motion.div className="add-content" style={contentStyle}>
           {editMode && (
@@ -467,11 +540,7 @@ export function Add({ preview = false, previewTransaction = null }) {
             amountContainerRef={amountRef}
             paymentMethod={formPaymentMethod}
             onPaymentMethodChange={setFormPaymentMethod}
-            onPaymentMenuOpenChange={(open) => {
-              if (!preview) setToastDropdown(open);
-              paymentMenuOpenRef.current = open;
-              setPaymentMenuOpen(open);
-            }}
+            onPaymentMenuOpenChange={onDropdownOpenChange}
             persistPaymentMethod={!editMode}
             showPaymentMethod={!isInitialTransaction}
             disabled={preview || saving || editLoading}
@@ -490,7 +559,7 @@ export function Add({ preview = false, previewTransaction = null }) {
               disabled={preview || saving || editLoading}
               onChange={(nextCategoryId) => {
                 if (isSavingRef.current) return;
-                vibrate(8);
+                if (nextCategoryId !== formCategoryId) vibrate(8);
                 updateFormCategory(nextCategoryId);
                 setErrors((current) => ({ ...current, category: '' }));
               }}
@@ -509,6 +578,20 @@ export function Add({ preview = false, previewTransaction = null }) {
             />
           )}
           {errors.note && <p className="add-field-error">{errors.note}</p>}
+          {!isInitialTransaction && !editLoading && (
+            <div className="add-repeat-row">
+              <svg className="add-repeat-icon" aria-hidden="true"><use href="/icons.svg#repeat-icon" /></svg>
+              <span>Repeat</span>
+              <TransactionRepeatPicker monthly={formRepeat}
+                disabled={preview || saving || !canEditRepeat}
+                onOpenChange={onDropdownOpenChange}
+                onChange={(monthly) => {
+                  if (editMode) setEditForm((current) => ({ ...current, repeat: monthly }));
+                  else setRepeat(monthly);
+                }}
+              />
+            </div>
+          )}
           <button
             ref={saveButtonRef}
             className="add-save"
@@ -533,5 +616,13 @@ export function Add({ preview = false, previewTransaction = null }) {
         </motion.div>
       )}
     </motion.main>
+    <AnimatePresence onExitComplete={() => {
+      addPageRef.current.inert = false;
+      endToastTransition();
+      requestAnimationFrame(() => recurringButton.current?.focus({ preventScroll: true }));
+    }}>
+      {!preview && recurringPage}
+    </AnimatePresence>
+    </>
   );
 }

@@ -3,6 +3,7 @@ import { Home } from './pages/Home/Home.jsx';
 import { Login } from './pages/Login/Login.jsx';
 import { useAuth } from './hooks/useAuth.js';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { RecurringPayments } from './pages/Add/RecurringPayments.jsx';
 import { Add } from './pages/Add/Add.jsx';
 import { Transactions, prefetchTransactions } from './pages/Transactions/Transactions.jsx';
 import { refreshHomeOverview } from './hooks/useDashboard.js';
@@ -39,7 +40,9 @@ export default function App() {
     <>
       <Routes key={user.id}>
         <Route path="/" element={<Home />} />
-        <Route path="/add" element={<Add />} />
+        <Route path="/add" element={<Add />}>
+          <Route path="recurring-payments" element={<RecurringPayments />} />
+        </Route>
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/analytics" element={<Analytics />} />
         <Route path="*" element={<Navigate to="/" replace />} />

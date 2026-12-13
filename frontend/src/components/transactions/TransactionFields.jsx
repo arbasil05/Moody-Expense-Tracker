@@ -10,6 +10,10 @@ import { PaymentMethodIcon } from '../ui/PaymentMethodIcon.jsx';
 import { AnimatedPillFill, AnimatedSegmentedControl } from '../ui/AnimatedSegmentedControl.jsx';
 
 const SHOW_METHOD_LABEL = true;
+const REPEAT_OPTIONS = [
+  { id: 'never', label: 'Never' },
+  { id: 'monthly', label: 'Every month' },
+];
 const PAYMENT_METHOD_STORAGE_KEY = 'expense-payment-method';
 const WALLET_BASELINE_OFFSET = 0;
 export const TRANSACTION_TYPE_OPTIONS = [
@@ -32,6 +36,7 @@ function PaymentMethodPicker({
   disabled,
   baselineRef,
   persistSelection = true,
+  frequency = false,
 }) {
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState(null);
@@ -45,6 +50,8 @@ function PaymentMethodPicker({
   const historyUrlRef = useRef('');
   const onOpenChangeRef = useRef(onOpenChange);
   const reduceMotion = useReducedMotion();
+  const options = frequency ? REPEAT_OPTIONS : PAYMENT_METHODS;
+  const label = frequency ? 'Repeat' : 'Payment method';
 
   useEffect(() => {
     onOpenChangeRef.current = onOpenChange;
@@ -68,10 +75,10 @@ function PaymentMethodPicker({
   }, [setOpenState]);
 
   const openMenu = useCallback(() => {
-    setActiveIndex(Math.max(0, PAYMENT_METHODS.findIndex((method) => method.id === value)));
+    setActiveIndex(Math.max(0, options.findIndex((method) => method.id === value)));
     setMenuPosition(null);
     setOpenState(true);
-  }, [setOpenState, value]);
+  }, [options, setOpenState, value]);
 
   function chooseMethod(methodId) {
     if (methodId !== value) {
@@ -92,7 +99,7 @@ function PaymentMethodPicker({
   }
 
   function focusOption(index) {
-    const nextIndex = (index + PAYMENT_METHODS.length) % PAYMENT_METHODS.length;
+    const nextIndex = (index + options.length) % options.length;
     setActiveIndex(nextIndex);
     itemRefs.current[nextIndex]?.focus();
   }
@@ -113,7 +120,7 @@ function PaymentMethodPicker({
       const width = menu.offsetWidth;
       const height = menu.offsetHeight;
       const centerX = triggerRect.left + triggerRect.width / 2;
-      const left = Math.max(minLeft, Math.min(maxRight - width, centerX - width / 2));
+      const left = Math.max(minLeft, Math.min(maxRight - width, (frequency ? triggerRect.right - width : centerX - width / 2)));
       let top = triggerRect.bottom + 8;
       let originY = 'top';
 
@@ -138,7 +145,7 @@ function PaymentMethodPicker({
       window.visualViewport?.removeEventListener('resize', positionMenu);
       window.visualViewport?.removeEventListener('scroll', positionMenu);
     };
-  }, [open]);
+  }, [frequency, open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -186,9 +193,9 @@ function PaymentMethodPicker({
     <>
       <motion.button
         ref={triggerRef}
-        className={`add-payment-trigger${open ? ' open' : ''}`}
+        className={`${frequency ? 'add-repeat-value' : 'add-payment-trigger'}${open ? ' open' : ''}`}
         type="button"
-        aria-label="Payment method"
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -199,30 +206,39 @@ function PaymentMethodPicker({
             event.preventDefault();
             if (!open) openMenu();
             requestAnimationFrame(() => focusOption(
-              event.key === 'ArrowUp' ? PAYMENT_METHODS.length - 1 : 0,
+              event.key === 'ArrowUp' ? options.length - 1 : 0,
             ));
           }
         }}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6H21v13H5.5A2.5 2.5 0 0 1 3 16.5z" />
-          <path d="M3 9h18M16 13h3" />
-        </svg>
+        {frequency ? (
+          <>
+            {options.find((option) => option.id === value)?.label}
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          </>
+        ) : (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6H21v13H5.5A2.5 2.5 0 0 1 3 16.5z" />
+            <path d="M3 9h18M16 13h3" />
+          </svg>
+        )}
       </motion.button>
-      <span className="add-payment-label">
-        {SHOW_METHOD_LABEL && getPaymentMethod(value)?.label}
-        <span ref={baselineRef} className="add-baseline-marker" aria-hidden="true" />
-      </span>
+      {!frequency && (
+        <span className="add-payment-label">
+          {SHOW_METHOD_LABEL && getPaymentMethod(value)?.label}
+          <span ref={baselineRef} className="add-baseline-marker" aria-hidden="true" />
+        </span>
+      )}
       {createPortal(
         <AnimatePresence>
           {open && (
             <motion.div
               ref={menuRef}
               key="payment-method-menu"
-              className="add-payment-menu"
+              className={frequency ? "add-payment-menu add-repeat-options" : "add-payment-menu"}
               role="menu"
-              aria-label="Payment method"
+              aria-label={label}
               style={{
                 position: 'fixed',
                 left: menuPosition?.left ?? 8,
@@ -245,11 +261,11 @@ function PaymentMethodPicker({
                   focusOption(index + (event.key === 'ArrowDown' ? 1 : -1));
                 } else if (event.key === 'Home' || event.key === 'End') {
                   event.preventDefault();
-                  focusOption(event.key === 'Home' ? 0 : PAYMENT_METHODS.length - 1);
+                  focusOption(event.key === 'Home' ? 0 : options.length - 1);
                 }
               }}
             >
-              {PAYMENT_METHODS.map((method, index) => (
+              {options.map((method, index) => (
                 <motion.button
                   key={method.id}
                   ref={(element) => { itemRefs.current[index] = element; }}
@@ -265,7 +281,7 @@ function PaymentMethodPicker({
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => chooseMethod(method.id)}
                 >
-                  <PaymentMethodIcon methodId={method.id} className="add-payment-option-icon" />
+                  {!frequency && <PaymentMethodIcon methodId={method.id} className="add-payment-option-icon" />}
                   <span>{method.label}</span>
                   {value === method.id && (
                     <svg className="add-payment-check" viewBox="0 0 16 16" fill="none"
@@ -283,6 +299,11 @@ function PaymentMethodPicker({
       )}
     </>
   );
+}
+
+export function TransactionRepeatPicker({ monthly, onChange, ...props }) {
+  return <PaymentMethodPicker {...props} frequency persistSelection={false}
+    value={monthly ? 'monthly' : 'never'} onChange={(next) => onChange(next === 'monthly')} />;
 }
 
 export function TransactionAmountPayment({
@@ -436,6 +457,20 @@ export function TransactionCategoryChips({
     if (row) row.scrollLeft = row.scrollWidth / 3;
   }, [type]);
 
+  useEffect(() => {
+    const row = rowRef.current;
+    const selected = row.querySelectorAll('[aria-pressed="true"]');
+    const bounds = row.getBoundingClientRect();
+    for (const chip of selected) {
+      const rect = chip.getBoundingClientRect();
+      if (rect.right > bounds.left && rect.left < bounds.right) return;
+    }
+    // A note can suggest a category outside the visible part of the looping row.
+    if (selected[1]) {
+      row.scrollLeft += selected[1].getBoundingClientRect().left - bounds.left;
+    }
+  }, [categoryId]);
+
   return (
     <LayoutGroup id={groupId}>
       <motion.div
@@ -484,7 +519,7 @@ export function TransactionCategoryChips({
                 className={categoryId === category.id ? 'selected' : ''}
                 key={category.id}
                 onClick={() => {
-                  if (categoryId === category.id || disabled) return;
+                  if (disabled) return;
                   onChange(category.id);
                 }}
                 disabled={disabled}

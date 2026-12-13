@@ -5,6 +5,8 @@ export const CATEGORIES = [
   { id: 'shopping', label: 'Shopping', type: 'expense', icon: 'shopping-bag', color: '#EC4899' },
   { id: 'bills', label: 'Bills', type: 'expense', icon: 'receipt', color: '#6366F1' },
   { id: 'medical', label: 'Medical', type: 'expense', icon: 'stethoscope', color: '#14B8A6' },
+  { id: 'subscriptions', label: 'Subscriptions', type: 'expense', icon: 'film', color: '#8B5CF6' },
+  { id: 'family', label: 'Family', type: 'expense', icon: 'users', color: '#0EA5E9' },
   { id: 'other', label: 'Other', type: 'expense', icon: 'circle-ellipsis', color: '#64748B' },
   { id: 'salary', label: 'Salary', type: 'income', icon: 'briefcase', color: '#10B981' },
   { id: 'allowance', label: 'Allowance', type: 'income', icon: 'gift', color: '#A855F7' },

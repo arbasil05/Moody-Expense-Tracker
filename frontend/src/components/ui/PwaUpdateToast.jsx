@@ -78,7 +78,7 @@ export function PwaUpdateToast() {
     waiting.postMessage({ type: 'SKIP_WAITING' });
   }
 
-  if (!ready || pathname === '/add') return null;
+  if (!ready || pathname === '/add' || pathname === '/add/recurring-payments') return null;
   return (
     <div className="pwa-update-toast">
       <span role="status">App update available</span>
