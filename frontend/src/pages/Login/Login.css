@@ -146,8 +146,7 @@
 }
 
 .auth-input-wrapper:focus-within {
-  border-color: transparent;
-  outline: none;
+  border-color: #53535e;
 }
 
 .auth-input-wrapper--error {
@@ -171,6 +170,12 @@
   color: #ffffff;
   font-size: 15px;
   font-family: inherit;
+}
+
+.auth-input:is(:autofill, :-webkit-autofill) {
+  box-shadow: inset 0 0 0 1000px #19191f;
+  -webkit-text-fill-color: #fff;
+  caret-color: #fff;
 }
 
 .auth-input::placeholder {

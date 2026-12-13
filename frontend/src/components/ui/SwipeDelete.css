@@ -1,0 +1,20 @@
+.swipe-delete {
+  position: relative;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.swipe-delete-trash {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: 16px;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  fill: none;
+  stroke: #dc2626;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}

@@ -20,6 +20,7 @@ import {
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
 import { Home } from '../Home/Home.jsx';
 import {
+  getCachedTransactions,
   invalidateTransactions,
   markTransactionUpdated,
   prefetchTransactions,
@@ -46,12 +47,25 @@ export function buildTransactionPayload({ type, amount, categoryId, note, paymen
   };
 }
 
+function toEditForm(transaction) {
+  return {
+    id: transaction.id,
+    type: transaction.type,
+    amount: String(transaction.amount / 100),
+    categoryId: transaction.categoryId,
+    paymentMethod: transaction.paymentMethod || '',
+    note: transaction.description || '',
+    repeat: transaction.isRecurring === true,
+  };
+}
+
 export function Add({ preview = false, previewTransaction = null }) {
   const { sessionReady } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const editId = location.pathname === '/add' ? searchParams.get('edit') : null;
+  const editId = preview ? (previewTransaction?.id ?? null)
+    : location.pathname === '/add' ? searchParams.get('edit') : null;
   const originPath = location.state?.from === '/transactions'
     ? '/transactions' : location.state?.from === '/' ? '/' : editId ? '/transactions' : '/';
   const [type, setType] = useState('expense');
@@ -73,8 +87,10 @@ export function Add({ preview = false, previewTransaction = null }) {
   const recurringOpen = !preview && Boolean(recurringPage);
   const [paymentMethod, setPaymentMethod] = useState(loadLastUsedPaymentMethod);
   const [paymentMenuOpen, setPaymentMenuOpen] = useState(false);
-  const [editingTransaction, setEditingTransaction] = useState(null);
-  const [editForm, setEditForm] = useState(null);
+  const [editingTransaction, setEditingTransaction] = useState(() =>
+    previewTransaction ?? (editId ? getCachedTransactions().find((row) => row.id === editId) : null),
+  );
+  const [editForm, setEditForm] = useState(() => editingTransaction ? toEditForm(editingTransaction) : null);
   const [editLoadError, setEditLoadError] = useState(null);
 
   const [errors, setErrors] = useState({});
@@ -108,21 +124,14 @@ export function Add({ preview = false, previewTransaction = null }) {
   const editLoading = Boolean(
     editId && (!editForm || editForm.id !== editId) && !editLoadErrorMessage,
   );
-  const previewMode = preview && Boolean(previewTransaction);
-  const isInitialTransaction = (editMode || previewMode) &&
-    (editMode ? editingTransaction : previewTransaction).isInitial === true;
-  const formType = editMode ? editForm.type : previewMode ? previewTransaction.type : type;
-  const formAmount = editMode ? editForm.amount : previewMode
-    ? String(previewTransaction.amount / 100) : amount;
-  const formCategoryId = editMode ? editForm.categoryId
-    : previewMode ? previewTransaction.categoryId : suggestedCategory(type, note, categoryId);
-  const formNote = editMode ? editForm.note
-    : previewMode ? previewTransaction.description || '' : note;
-  const formRepeat = editMode ? editForm.repeat
-    : previewMode ? previewTransaction.isRecurring === true : repeat;
+  const isInitialTransaction = editMode && editingTransaction.isInitial === true;
+  const formType = editMode ? editForm.type : type;
+  const formAmount = editMode ? editForm.amount : amount;
+  const formCategoryId = editMode ? editForm.categoryId : suggestedCategory(type, note, categoryId);
+  const formNote = editMode ? editForm.note : note;
+  const formRepeat = editMode ? editForm.repeat : repeat;
   const canEditRepeat = !isInitialTransaction && (!editMode || editingTransaction.canEditRepeat !== false);
-  const formPaymentMethod = editMode ? editForm.paymentMethod
-    : previewMode ? previewTransaction.paymentMethod || '' : paymentMethod;
+  const formPaymentMethod = editMode ? editForm.paymentMethod : paymentMethod;
   const amountRupees = Number(formAmount);
   const amountPaise = Math.round(amountRupees * 100);
   const validAmount = Number.isFinite(amountRupees) && amountRupees > 0 &&
@@ -148,7 +157,7 @@ export function Add({ preview = false, previewTransaction = null }) {
 
   useEffect(() => {
     let active = true;
-    if (!editId || !sessionReady) return undefined;
+    if (preview || editMode || !editId || !sessionReady) return undefined;
 
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
     authFetch(`${baseUrl}/transactions/${encodeURIComponent(editId)}`)
@@ -164,15 +173,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       .then((transaction) => {
         if (!active) return;
         setEditingTransaction(transaction);
-        setEditForm({
-          id: transaction.id,
-          type: transaction.type,
-          amount: String(transaction.amount / 100),
-          categoryId: transaction.categoryId,
-          paymentMethod: transaction.paymentMethod || '',
-          note: transaction.description || '',
-          repeat: transaction.isRecurring === true,
-        });
+        setEditForm(toEditForm(transaction));
       })
       .catch((error) => {
         if (!active) return;
@@ -191,7 +192,7 @@ export function Add({ preview = false, previewTransaction = null }) {
       });
 
     return () => { active = false; };
-  }, [editId, location.state, sessionReady, setSearchParams]);
+  }, [editId, editMode, location.state, preview, sessionReady, setSearchParams]);
 
   function setFormAmount(next) {
     if (editMode) setEditForm((current) => ({ ...current, amount: next }));

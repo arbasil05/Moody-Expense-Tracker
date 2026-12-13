@@ -334,7 +334,13 @@
   outline-offset: 3px;
 }
 
-.transactions-day .transactions-row:last-child {
+.transactions-day,
+.transactions-row-wrap {
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+
+.transactions-day > :last-child .transactions-row {
   border-bottom: 0;
 }
 

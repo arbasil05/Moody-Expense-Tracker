@@ -13,7 +13,10 @@ import { getPaymentMethod } from '../../ui/paymentMethods.js';
 import { PaymentMethodIcon } from '../../components/ui/PaymentMethodIcon.jsx';
 import { TransactionSaveError } from '../../components/transactions/TransactionSaveError.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
-import { transactionReadRevision } from '../../core/transactionWrites.js';
+import { SwipeDelete, deleteExit } from '../../components/ui/SwipeDelete.jsx';
+import { refreshHomeOverview, updateHomeForTransaction } from '../../hooks/useDashboard.js';
+import { invalidateAnalytics } from '../Analytics/Analytics.jsx';
+import { beginTransactionWrite, setSaveError, transactionReadRevision } from '../../core/transactionWrites.js';
 import {
   getSnapshotUserId, onSnapshotUserChange, readTransactionSnapshot, writeTransactionSnapshot,
 } from '../../core/snapshot.js';
@@ -184,6 +187,7 @@ export function Transactions({ preview = false }) {
   const [loadMoreError, setLoadMoreError] = useState(false);
   const [openingTransaction, setOpeningTransaction] = useState(null);
   const [highlightedTransactionId, setHighlightedTransactionId] = useState(null);
+  const swipeRef = useRef(null);
   const searchInputRef = useRef(null);
   const searchButtonRef = useRef(null);
   const searchHistoryEntry = useRef(false);
@@ -192,9 +196,9 @@ export function Transactions({ preview = false }) {
   const { gestureProps, contentStyle, overlay, isAnimatingRef, movedRef, openAdd } = useSwipeUp(
     swipeRoutes['/transactions'], preview ? {} : {
       '/': <Home preview />,
-      '/add': <Add preview previewTransaction={openingTransaction} />,
+      '/add': openingTransaction && <Add preview previewTransaction={openingTransaction} />,
     },
-    { blockSelector: '.transactions-search-input' },
+    { blockSelector: '.transactions-search-input, .transactions-row[data-deletable]' },
   );
 
   useEffect(() => {
@@ -286,6 +290,34 @@ export function Transactions({ preview = false }) {
     if (preview || transaction.pending || isAnimatingRef.current || movedRef.current) return;
     setOpeningTransaction(transaction);
     openAdd({ editId: transaction.id, x: event.clientX });
+  }
+
+  async function deleteRow(transaction) {
+    if (preview || !sessionReady || transaction.isInitial || transaction.pending || isAnimatingRef.current) return;
+    const write = beginTransactionWrite();
+    const now = new Date();
+    setSaveError('');
+    const remainingRows = updateCachedTransaction(transaction.id, null);
+    updateHomeForTransaction({ previous: transaction }, { remainingRows, now });
+    try {
+      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+      const response = await authFetch(`${baseUrl}/transactions/${encodeURIComponent(transaction.id)}`, {
+        method: 'DELETE',
+      });
+      if (!response.ok) throw new Error();
+    } catch {
+      if (!write.isCurrent()) return;
+      updateCachedTransaction(null, transaction);
+      updateHomeForTransaction({ next: transaction }, { now });
+      setSaveError("Couldn't delete. Try again.");
+    } finally {
+      if (write.finish()) {
+        invalidateAnalytics();
+        refreshHomeOverview({ force: true }).catch(() => {});
+        // Refill the loaded page so offset pagination doesn't skip the next row.
+        if (transactionCache?.nextPage) fetchTransactionPage(transactionCache.nextPage - 1).catch(() => {});
+      }
+    }
   }
 
   function loadMore() {
@@ -433,6 +465,7 @@ export function Transactions({ preview = false }) {
           {data && filteredTransactions.length === 0 && (
             <p className="transactions-empty">{emptyMessage}</p>
           )}
+          <AnimatePresence initial={false} key={JSON.stringify([filter, search])}>
           {[...groups.entries()].map(([day, group]) => {
             const expenseTotal = group.transactions
               .filter((transaction) => !transaction.isInitial && transaction.type === 'expense')
@@ -442,7 +475,7 @@ export function Transactions({ preview = false }) {
               .reduce((sum, transaction) => sum + transaction.amount, 0);
 
             return (
-              <section className="transactions-day" key={day} aria-label={`${group.label}, ${group.dateLabel}`}>
+              <motion.section exit={deleteExit(reduceMotion)} className="transactions-day" key={day} aria-label={`${group.label}, ${group.dateLabel}`}>
                 <div className="transactions-day-heading">
                   <h2><strong>{group.label}</strong><span> · {group.dateLabel}</span></h2>
                   <div className="transactions-day-totals" aria-label="Day totals">
@@ -451,6 +484,7 @@ export function Transactions({ preview = false }) {
                     {incomeTotal > 0 && <span className="income">{signedAmount(incomeTotal, 'income')}</span>}
                   </div>
                 </div>
+                <AnimatePresence initial={false}>
                 {group.transactions.map((transaction) => {
                   const category = getCategory(
                     transaction.categoryId,
@@ -460,10 +494,16 @@ export function Transactions({ preview = false }) {
                   const match = getPaymentIcon(transaction.description, category);
                   const amount = signedAmount(transaction.amount, transaction.type);
                   const paymentMethod = getPaymentMethod(transaction.paymentMethod);
+                  const deletable = !preview && sessionReady && !transaction.isInitial && !transaction.pending;
                   return (
-                    <div
+                    <motion.div className="transactions-row-wrap" key={transaction.clientId || transaction.id} exit={deleteExit(reduceMotion)}>
+                    <SwipeDelete
+                      enabled={deletable}
+                      swipeRef={swipeRef}
+                      onDelete={() => deleteRow(transaction)}
+                      reduceMotion={reduceMotion}
+                      data-deletable={deletable || undefined}
                       className={`transactions-row${highlightedTransactionId === transaction.id ? ' is-updated' : ''}`}
-                      key={transaction.clientId || transaction.id}
                       role={preview ? undefined : 'button'}
                       aria-disabled={transaction.pending || undefined}
                       tabIndex={preview || transaction.pending ? -1 : 0}
@@ -515,12 +555,15 @@ export function Transactions({ preview = false }) {
                       <span className={`transactions-amount${transaction.type === 'income' ? ' income' : ''}`}>
                         {amount}
                       </span>
-                    </div>
+                    </SwipeDelete>
+                    </motion.div>
                   );
                 })}
-              </section>
+                </AnimatePresence>
+              </motion.section>
             );
           })}
+          </AnimatePresence>
           {!preview && data?.nextPage && (
             <button className="transactions-load-more" type="button" onClick={loadMore}
               disabled={!sessionReady || loadingMore}>

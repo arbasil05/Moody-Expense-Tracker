@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { PILL_SPRING, SQUISH_OVERSHOOT, SQUISH_SCALE_X, SQUISH_SCALE_Y } from '../../ui/animationSprings.js';
 
 export function useSegmentedThumb(position, reduceMotion) {
@@ -77,15 +77,15 @@ export function AnimatedSegmentedControl({
 
   useLayoutEffect(() => {
     const control = controlRef.current;
-    const track = trackRef.current;
     const activeOption = optionRefs.current.get(value);
-    if (!control || !track || !activeOption) return undefined;
+    if (!control || !trackRef.current || !activeOption) return undefined;
 
     function measureIndicator() {
+      if (!activeOption.offsetWidth) return;
       const controlBounds = control.getBoundingClientRect();
       const optionBounds = activeOption.getBoundingClientRect();
       const next = {
-        x: optionBounds.left - controlBounds.left - track.offsetLeft,
+        x: optionBounds.left - controlBounds.left - trackRef.current.offsetLeft,
         width: optionBounds.width,
       };
       setIndicator((current) =>
@@ -103,13 +103,17 @@ export function AnimatedSegmentedControl({
   return (
     <div ref={controlRef} className={className} role="group" aria-label={ariaLabel}>
       <motion.div
+        key={indicator.width > 0 ? "ready" : "measuring"}
+        initial={false}
         ref={trackRef}
         className={trackClassName}
         {...thumb.trackProps}
         style={{ ...thumb.trackProps.style, width: indicator.width }}
         aria-hidden="true"
       >
-        <AnimatedPillFill key={value} className={pillClassName} />
+        <AnimatePresence initial={false}>
+          <AnimatedPillFill key={value} className={pillClassName} />
+        </AnimatePresence>
       </motion.div>
       {options.map((option) => (
         <button
