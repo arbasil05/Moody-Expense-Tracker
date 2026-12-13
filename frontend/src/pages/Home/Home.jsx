@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { DashboardHeader } from '../../components/home/DashboardHeader.jsx';
+import { PopDialog } from '../../components/ui/PopDialog.jsx';
 import { SpendingOverview } from '../../components/home/SpendingOverview.jsx';
 import { TransactionSaveError } from '../../components/transactions/TransactionSaveError.jsx';
-import { useDashboard } from '../../hooks/useDashboard.js';
+import { refreshHomeOverview, useDashboard } from '../../hooks/useDashboard.js';
+import { FILTER_OPTIONS } from '../../core/homePeriods.js';
 import { useAuth } from '../../hooks/useAuth.js';
 import { Add } from '../Add/Add.jsx';
 import { useSwipeUp } from '../../nav/useSwipeUp.jsx';
@@ -21,19 +23,34 @@ import './Home.css';
 
 let previousMood;
 let lastRevealedMood;
+const PERIOD_KEY = 'expense:home:period';
 
 export function Home({ preview = false, textStyle }) {
-  const { sessionReady } = useAuth();
+  const { sessionReady, logout } = useAuth();
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const reduceMotion = useReducedMotion();
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   const [now, setNow] = useState(() => new Date());
+  const [period, setPeriod] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PERIOD_KEY);
+      if (FILTER_OPTIONS.some(option => option.key === saved)) return saved;
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
+    return 'month';
+  });
+  const [menuOpen, setMenuOpen] = useState(false);
   const {
     totalSpent,
+    periodSpent,
     todaySpent,
     balance,
     hasTransactions,
     isLoading,
-  } = useDashboard();
+  } = useDashboard(period, now);
   let mood = isLoading ? null : getMood({
     inHand: balance, spentThisMonth: totalSpent, hasTransactions, now,
   }, previousMood)?.state;
@@ -69,6 +86,7 @@ export function Home({ preview = false, textStyle }) {
       '/analytics': <Analytics preview />,
     },
     {
+      blockSelector: menuOpen || confirmLogout ? '*' : '.home-period, .home-period-menu, .home-logout',
       onCommit: (direction) => {
         if (direction === 'right') markAnalyticsRevealed();
       },
@@ -93,14 +111,20 @@ export function Home({ preview = false, textStyle }) {
       setPageVisible(!document.hidden);
       if (!document.hidden) setNow(new Date());
     }
-    const timer = setTimeout(() => setNow(new Date()),
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now);
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const timer = setTimeout(() => setNow(new Date()), Math.min(30_000, midnight - now));
     document.addEventListener('visibilitychange', updateVisibility);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', updateVisibility);
     };
   }, [now, preview]);
+
+  const localDay = now.toDateString();
+  useEffect(() => {
+    if (preview || !sessionReady) return;
+    refreshHomeOverview({ boundariesOnly: true }).catch(() => {});
+  }, [localDay, preview, sessionReady]);
 
   useEffect(() => {
     if (preview || !sessionReady) return;
@@ -120,8 +144,29 @@ export function Home({ preview = false, textStyle }) {
     }
   }, [preview, view]);
 
+  function selectPeriod(key) {
+    setPeriod(key);
+    setView('spent');
+    try {
+      localStorage.setItem(PERIOD_KEY, key);
+    } catch {
+      // Keep the selection in memory.
+    }
+  }
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    setLogoutFailed(false);
+    try {
+      await logout();
+    } catch {
+      setLogoutFailed(true);
+      setLoggingOut(false);
+    }
+  }
+
   function cycleView(event) {
-    if (movedRef.current || isAnimatingRef.current) return;
+    if (confirmLogout || menuOpen || movedRef.current || isAnimatingRef.current) return;
     if (
       event.target.closest(
         'button, a, input, select, textarea, [role="button"], [data-no-cycle], .toast, .review-dot',
@@ -170,10 +215,11 @@ export function Home({ preview = false, textStyle }) {
       </AnimatePresence>
       <motion.main className="home-main" style={contentStyle}>
         <div className="home-content">
-          <DashboardHeader />
+          <DashboardHeader now={now} period={period} onChange={selectPeriod} onOpenChange={setMenuOpen} preview={preview} />
           <motion.div style={{ display: 'flex', flex: 1, flexDirection: 'column', ...textStyle }}>
           <SpendingOverview
             totalSpent={totalSpent}
+            periodSpent={periodSpent}
             todaySpent={todaySpent}
             left={balance}
             isLoading={isLoading}
@@ -187,7 +233,27 @@ export function Home({ preview = false, textStyle }) {
           {!preview && <TransactionSaveError />}
           </motion.div>
         </div>
+        {!preview && (
+          <button type="button" className="home-logout" aria-label="Log out" aria-haspopup="dialog"
+            onClick={() => {
+              setLogoutFailed(false);
+              setConfirmLogout(true);
+            }}>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M10 12h11m-5-5 5 5-5 5" />
+            </svg>
+          </button>
+        )}
       </motion.main>
+      <AnimatePresence>
+        {confirmLogout && (
+          <PopDialog title="Are you sure you want to log out?" confirmLabel="Log out"
+            busy={loggingOut} onClose={() => setConfirmLogout(false)} onConfirm={handleLogout}>
+            {logoutFailed && <span role="alert" className="add-field-error">Couldn't log out. Try again.</span>}
+          </PopDialog>
+        )}
+      </AnimatePresence>
       {overlay}
     </motion.div>
   );

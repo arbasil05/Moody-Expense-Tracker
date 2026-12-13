@@ -55,8 +55,9 @@
   line-height: 1.15;
 }
 
-.recurring-rule p,
+.recurring-detail,
 .recurring-empty p {
+  display: block;
   margin: 0;
   color: #475569;
   font-size: 14px;
@@ -89,27 +90,69 @@
 .recurring-total strong.with-paise { font-size: min(32px, 7.5vw); }
 
 .recurring-rules {
-  display: grid;
-  gap: 10px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
 
+.recurring-rules li {
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.recurring-swipe {
+  position: relative;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.recurring-trash {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: 16px;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  fill: none;
+  stroke: #dc2626;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
 .recurring-rule {
+  position: relative;
   display: flex;
   transition: opacity 250ms ease;
   min-height: 70px;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  padding-right: 12px;
   border: 1px solid #e2e8f0;
   border-radius: 16px;
   box-sizing: border-box;
 }
 
+.recurring-edit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.recurring-edit::after { content: ''; position: absolute; inset: 0; }
+.recurring-rule .recurring-switch { position: relative; }
 .recurring-rule.is-inactive { opacity: 0.55; }
-.recurring-rule.is-inactive, .recurring-rule.is-inactive :is(p, .recurring-income) { color: #000; }
+.recurring-rule.is-inactive, .recurring-rule.is-inactive :is(.recurring-detail, .recurring-income) { color: #000; }
 .recurring-rule-details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .recurring-rule-details strong { font-size: 16px; }
 .recurring-income { color: #047857; }

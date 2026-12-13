@@ -1,0 +1,57 @@
+.pop-dialog {
+  width: min(320px, calc(100vw - 40px));
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  color: #0b1220;
+  background: transparent;
+}
+
+.pop-dialog::backdrop { background: rgb(11 18 32 / 32%); }
+.pop-dialog form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 22px;
+  background: #f8fafc;
+  border-radius: 20px;
+  overflow-wrap: anywhere;
+}
+
+.pop-dialog label {
+  display: flex;
+  align-items: baseline;
+  font-size: 26px;
+  font-weight: 700;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.pop-dialog input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+.pop-dialog input:focus-visible { outline: none; }
+.pop-dialog label:focus-within { border-color: #1e2a5a; }
+
+.pop-dialog form > div { display: flex; gap: 10px; }
+.pop-dialog button {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid #cbd5e1;
+  border-radius: 24px;
+  font: inherit;
+  font-size: 15px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pop-dialog button[type="submit"] { background: #0b1220; color: #fff; border: 0; }
+.pop-dialog button:disabled { opacity: 0.5; }

@@ -1,13 +1,9 @@
-import { useEffect, useState } from 'react';
+import { FILTER_OPTIONS } from '../../core/homePeriods.js';
+import { PaymentMethodPicker } from '../transactions/TransactionFields.jsx';
 
-export function DashboardHeader() {
-  const [now, setNow] = useState(() => new Date());
+const periods = FILTER_OPTIONS.map(({ key, label }) => ({ id: key, label }));
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(timer);
-  }, []);
-
+export function DashboardHeader({ now, period, onChange, onOpenChange, preview }) {
   const dateLabel = now.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -34,6 +30,8 @@ export function DashboardHeader() {
         <span className="header-time-main">{timeStr}</span>
         {periodStr && <span className="header-time-period">{periodStr}</span>}
       </div>
+      <PaymentMethodPicker periodOptions={periods} value={period} disabled={preview}
+        onChange={onChange} onOpenChange={onOpenChange} persistSelection={false} />
     </header>
   );
 }

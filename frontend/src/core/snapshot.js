@@ -1,4 +1,4 @@
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 const accountKey = 'expense:snapshot:account';
 const summaryKey = (id) => `expense:snapshot:home:${id}`;
 const recurringKey = (id) => `expense:snapshot:recurring:${id}`;
@@ -52,7 +52,8 @@ export function onSnapshotUserChange(listener) {
 }
 
 export function readHomeSnapshot(userId = activeId) {
-  return userId ? unpack(read(summaryKey(userId)), userId) : null;
+  const summary = userId ? unpack(read(summaryKey(userId)), userId) : null;
+  return summary?.spentByPeriod ? summary : null;
 }
 
 export function readSnapshotAccount() {

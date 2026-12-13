@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { useLocation, useNavigate, useOutlet, useSearchParams } from 'react-router-dom';
 import { vibrate } from '../../ui/haptics.js';
-import { getCsrfToken } from '../../services/authService.js';
+import { authFetch } from '../../services/authService.js';
 import { beginTransactionWrite, setSaveError as publishSaveError } from '../../core/transactionWrites.js';
 import { useAuth } from '../../hooks/useAuth.js';
 import { AMOUNT_DEBOUNCE } from '../../judge/toastConfig.js';
@@ -151,7 +151,7 @@ export function Add({ preview = false, previewTransaction = null }) {
     if (!editId || !sessionReady) return undefined;
 
     const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-    fetch(`${baseUrl}/transactions/${encodeURIComponent(editId)}`, { credentials: 'include' })
+    authFetch(`${baseUrl}/transactions/${encodeURIComponent(editId)}`)
       .then(async (response) => {
         const result = await response.json().catch(() => null);
         if (!response.ok) throw new Error(result?.message || 'Could not load this transaction.');
@@ -436,10 +436,9 @@ export function Add({ preview = false, previewTransaction = null }) {
       if (!sessionReady) throw new Error("Couldn't save. Try again.");
       const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
       const path = previous ? `/transactions/${encodeURIComponent(previous.id)}` : '/transactions';
-      const response = await fetch(`${baseUrl}${path}`, {
+      const response = await authFetch(`${baseUrl}${path}`, {
         method: previous ? 'PATCH' : 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       const result = await response.json().catch(() => null);

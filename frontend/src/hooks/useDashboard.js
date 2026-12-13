@@ -7,11 +7,13 @@ import {
 } from '../core/snapshot.js';
 
 import { applyChange, transactionReadRevision } from '../core/transactionWrites.js';
+import { homePeriods } from '../core/homePeriods.js';
 
 let dashboardCache = readHomeSnapshot();
 let confirmedTransactions = dashboardCache?.hasTransactions;
 let loading = !dashboardCache;
 let pending = null;
+let pendingPeriods;
 let scope = 0;
 const listeners = new Set();
 
@@ -42,7 +44,7 @@ export function updateHomeForTransaction(change, { remainingRows, confirmed, now
   const today = dayFormatter.format(now);
   const todayAmount = (row) => row && !row.isInitial && row.type === 'expense' &&
     dayFormatter.format(new Date(row.date)) === today ? row.amount : 0;
-  const summary = applyChange(dashboardCache, change, monthStart);
+  const summary = applyChange(dashboardCache, change, monthStart, now);
   summary.todaySpent += todayAmount(change.next) - todayAmount(change.previous);
   if (remainingRows !== undefined) {
     summary.hasTransactions = Boolean(confirmedTransactions || remainingRows);
@@ -52,20 +54,24 @@ export function updateHomeForTransaction(change, { remainingRows, confirmed, now
   notify();
 }
 
-export async function refreshHomeOverview({ force = false } = {}) {
+export async function refreshHomeOverview({ force = false, boundariesOnly = false } = {}) {
   const userId = getSnapshotUserId();
   const revision = transactionReadRevision();
   if (!userId || revision === null) return;
-  if (pending && !force) return pending;
-  const requestScope = ++scope;
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
-  pending = getOverview({ month, year }).then((overview) => {
+  const periods = homePeriods(now);
+  const signature = JSON.stringify(periods);
+  if (pending && !force && pendingPeriods === signature) return pending;
+  if (boundariesOnly && signature === JSON.stringify(dashboardCache?.periods)) return;
+  const requestScope = ++scope;
+  pendingPeriods = signature;
+  pending = getOverview(now, periods).then((overview) => {
     if (scope !== requestScope || transactionReadRevision() !== revision) return;
     dashboardCache = {
       inHand: overview.inHand ?? overview.balance,
       spentThisMonth: overview.spentThisMonth ?? overview.totalExpenses,
+      spentByPeriod: overview.spentByPeriod,
+      periods,
       incomeThisMonth: overview.incomeThisMonth,
       hasTransactions: overview.hasTransactions,
       todaySpent: overview.todaySpent,
@@ -94,10 +100,14 @@ export function formatInrFromPaise(paise) {
   }).format(rupees);
 }
 
-export function useDashboard() {
+export function useDashboard(period, now) {
   const overview = useSyncExternalStore(subscribe, () => dashboardCache);
   const isLoading = useSyncExternalStore(subscribe, () => loading);
+  const current = homePeriods(now).find(item => item.key === period);
+  const cached = overview?.periods?.find(item => item.key === period);
   return {
+    periodSpent: !overview?.periods || (cached && cached.from === current.from && cached.to === current.to)
+      ? overview?.spentByPeriod?.[period] : undefined,
     totalSpent: overview?.spentThisMonth ?? 0,
     todaySpent: overview?.todaySpent ?? 0,
     balance: overview?.inHand ?? 0,

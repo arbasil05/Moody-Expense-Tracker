@@ -1,3 +1,4 @@
+import { authFetch } from '../../services/authService.js';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AnimatedSegmentedControl } from '../../components/ui/AnimatedSegmentedControl.jsx';
@@ -139,7 +140,7 @@ function fetchTransactionPage(page) {
     sortOrder: 'desc',
   });
 
-  pending = fetch(`${baseUrl}/transactions?${params}`, { credentials: 'include' })
+  pending = authFetch(`${baseUrl}/transactions?${params}`)
     .then(async (response) => {
       if (!response.ok) throw new Error('Could not load transactions');
       const { data } = await response.json();

@@ -18,15 +18,33 @@ export default function App() {
   useEffect(() => {
     if (!userId || !sessionReady) return;
     let lastRefresh = 0;
+    let midnight;
+    function scheduleMidnight() {
+      clearTimeout(midnight);
+      const now = new Date();
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      midnight = setTimeout(() => {
+        refreshHomeOverview({ boundariesOnly: true }).catch(() => {});
+        scheduleMidnight();
+      }, tomorrow - now);
+    }
     function refresh() {
-      if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < 30_000) return;
+      if (document.visibilityState !== 'visible') return;
+      scheduleMidnight();
+      if (Date.now() - lastRefresh < 30_000) {
+        refreshHomeOverview({ boundariesOnly: true }).catch(() => {});
+        return;
+      }
       lastRefresh = Date.now();
       refreshHomeOverview().catch(() => {});
       prefetchTransactions({ force: true }).catch(() => {});
     }
     refresh();
     document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
+    return () => {
+      clearTimeout(midnight);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [userId, sessionReady]);
 
   if (loading) {

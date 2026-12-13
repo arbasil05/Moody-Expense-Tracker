@@ -1,13 +1,12 @@
+import { authFetch } from './authService.js';
+
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 
 async function fetchJson(path) {
   let response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method: 'GET',
-      credentials: 'include',
-    });
+    response = await authFetch(`${API_BASE_URL}${path}`);
   } catch {
     throw new Error('Unable to reach the server. Please check your connection.');
   }
@@ -26,9 +25,10 @@ async function fetchJson(path) {
   return data?.data || null;
 }
 
-export async function getOverview({ month, year }) {
+export async function getOverview(now, periods) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
-  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
   const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
     .map((part) => String(part).padStart(2, '0')).join('-');
   const params = new URLSearchParams({
@@ -37,6 +37,7 @@ export async function getOverview({ month, year }) {
     timeZone,
     monthStart: new Date(year, month - 1, 1).toISOString(),
     today,
+    periods: JSON.stringify(periods),
   });
   return fetchJson(`/analytics/overview?${params.toString()}`);
 }

@@ -2,9 +2,13 @@ const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 
 let csrfToken = '';
+let sessionRequest;
+let userId;
 
-export function getCsrfToken() {
-  return csrfToken;
+function rememberSession(data) {
+  csrfToken = data?.csrfToken || '';
+  userId = data?.user?.id;
+  return data?.user || null;
 }
 
 /**
@@ -36,32 +40,75 @@ export async function login({ email, password }) {
     throw new Error(data?.message || 'Invalid email or password');
   }
 
-  csrfToken = data?.data?.csrfToken || '';
-  return data?.data?.user || null;
+  return rememberSession(data.data);
 }
 
-/**
- * Check if the user has an active authenticated session.
- */
-export async function getCurrentUser() {
-  const response = await fetch(`${API_BASE_URL}/auth/me`, {
-    method: 'GET',
-    credentials: 'include',
-  });
-  if (response.status >= 500) throw new Error('Could not restore the session');
-  if (!response.ok) {
-    return null;
+async function restoreSession() {
+  let response = await fetch(API_BASE_URL + '/auth/me', { credentials: 'include', cache: 'no-store' });
+  if (response.status === 401) {
+    const token = (await response.json()).data?.csrfToken;
+    if (!token) return rememberSession(null);
+    response = await fetch(API_BASE_URL + '/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-CSRF-Token': token },
+    });
+    if (response.status === 401) return rememberSession(null);
   }
-  const data = await response.json();
-  csrfToken = data?.data?.csrfToken || '';
-  return data?.data?.user || null;
+  if (!response.ok) throw new Error('Could not restore the session');
+  const { data } = await response.json();
+  if (!data?.user || !data.csrfToken) throw new Error('Incomplete session response');
+  return rememberSession(data);
+}
+
+export function getCurrentUser() {
+  // Check the current cookies inside the lock so another tab can finish rotating them first.
+  if (!sessionRequest) {
+    const request = navigator.locks
+      ? navigator.locks.request('expense:session', restoreSession)
+      : restoreSession();
+    sessionRequest = request.finally(() => { sessionRequest = null; });
+  }
+  return sessionRequest;
+}
+
+export async function authFetch(url, options = {}) {
+  const owner = userId;
+  const token = csrfToken;
+  function send() {
+    const headers = new Headers(options.headers);
+    if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
+    return fetch(url, { ...options, headers, credentials: 'include' });
+  }
+
+  const response = await send();
+  if (response.status === 403) {
+    const body = await response.clone().json().catch(() => null);
+    if (!['Invalid CSRF token', 'CSRF token missing'].includes(body?.message)) return response;
+  } else if (response.status !== 401) {
+    return response;
+  }
+
+  if (owner !== userId) return response;
+  if (token === csrfToken) await getCurrentUser();
+  if (!userId || userId !== owner) {
+    window.dispatchEvent(new Event('expense:session-expired'));
+    return response;
+  }
+  return send();
+}
+
+export async function logout() {
+  if (sessionRequest) await sessionRequest;
+  const response = await authFetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' });
+  if (!response.ok) throw new Error('Could not log out');
+  rememberSession(null);
 }
 
 export async function saveOpeningBalance(openingBalance) {
-  const response = await fetch(`${API_BASE_URL}/auth/onboarding`, {
+  const response = await authFetch(`${API_BASE_URL}/auth/onboarding`, {
     method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ openingBalance }),
   });
   if (!response.ok) throw new Error('Could not save opening balance');

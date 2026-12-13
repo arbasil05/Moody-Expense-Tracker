@@ -11,6 +11,7 @@ let lastVisibleCopy;
 
 export function SpendingOverview({
   totalSpent,
+  periodSpent,
   todaySpent,
   left,
   isLoading,
@@ -26,7 +27,8 @@ export function SpendingOverview({
   const [entry] = useState(() => ({ laterVisit: hasAnimatedAmountIntroPlayed(), moodCopy, totalSpent }));
   const { laterVisit } = entry;
   const [shownCopy, setShownCopy] = useState(() => laterVisit ? lastVisibleCopy ?? moodCopy : null);
-  const settled = landed === Math.round(totalSpent / 100);
+  // Only the initial landing gates mood effects. Filter rolls keep them running.
+  const settled = landed !== null;
   let copy = null;
   if (moodCopy && !isLoading) {
     if (settled || reduceMotion || (!animateAmount && laterVisit)) copy = moodCopy;
@@ -68,7 +70,7 @@ export function SpendingOverview({
 
   const availableDetail = isLoading ? '— in hand' : `${formatInrFromPaise(left)} in hand`;
   const values = {
-    spent: [copy?.top || "You've spent", totalSpent, availableDetail],
+    spent: [copy?.top || "You've spent", periodSpent, availableDetail],
     left: [left < 0 ? "You're short by" : 'You have left', Math.abs(left), 'in hand'],
     today: ["Today you've spent", todaySpent, null],
   };
@@ -117,7 +119,7 @@ export function SpendingOverview({
               '--jitter-period-y': JITTER_PERIOD_Y,
             } : undefined}>
             <div className={jitterActive ? 'spending-jitter-y' : undefined}>
-            {isLoading ? '—' : view === 'left'
+            {isLoading || !Number.isFinite(amount) ? '—' : view === 'left'
               ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(amount / 100)
               : view === 'spent'
                 ? (

@@ -1,4 +1,5 @@
 import { onSnapshotUserChange } from './snapshot.js';
+import { homePeriods } from './homePeriods.js';
 
 let inFlight = 0;
 let revision = 0;
@@ -41,7 +42,7 @@ export function setSaveError(message) {
   listeners.forEach((listener) => listener());
 }
 
-export function applyChange(summary, { previous, next }, monthStart) {
+export function applyChange(summary, { previous, next }, monthStart, now = new Date()) {
   function contribution(transaction) {
     const amount = transaction?.amount ?? 0;
     const income = transaction?.type === 'income';
@@ -55,8 +56,20 @@ export function applyChange(summary, { previous, next }, monthStart) {
 
   const old = contribution(previous);
   const current = contribution(next);
+  const spentByPeriod = { ...summary.spentByPeriod };
+  for (const { key, from, to } of homePeriods(now)) {
+    if (!Number.isFinite(spentByPeriod[key])) continue;
+    function expense(row) {
+      if (row?.type !== 'expense' || row.isInitial) return 0;
+      const date = Date.parse(row.date);
+      return (!from || date >= Date.parse(from)) && (to ? date < Date.parse(to) : date <= now)
+        ? row.amount : 0;
+    }
+    spentByPeriod[key] += expense(next) - expense(previous);
+  }
   return {
     ...summary,
+    spentByPeriod,
     inHand: summary.inHand + current.inHand - old.inHand,
     spentThisMonth: summary.spentThisMonth + current.spentThisMonth - old.spentThisMonth,
     incomeThisMonth: summary.incomeThisMonth + current.incomeThisMonth - old.incomeThisMonth,

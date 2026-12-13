@@ -62,7 +62,16 @@ router.post('/bootstrap', bootstrapLimiter, validate(bootstrapSchema), bootstrap
 router.post('/login', authLimiter, validate(loginSchema), login);
 router.post('/refresh', verifyCsrf, refresh);
 router.post('/logout', verifyCsrf, logout);
-router.get('/me', protect, me);
+router.get('/me', protect, me, (err, req, res, next) => {
+  // After a reload the client needs the CSRF value even if the access cookie expired.
+  if (err.statusCode !== 401 || !req.cookies?.refreshToken || !req.cookies.csrfToken) return next(err);
+  res.set('Cache-Control', 'no-store');
+  res.status(401).json({
+    success: false,
+    message: err.message,
+    data: { csrfToken: req.cookies.csrfToken },
+  });
+});
 router.post(
   '/onboarding',
   protect,

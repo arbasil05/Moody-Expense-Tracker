@@ -29,7 +29,7 @@ export function loadLastUsedPaymentMethod() {
   }
 }
 
-function PaymentMethodPicker({
+export function PaymentMethodPicker({
   value,
   onChange,
   onOpenChange,
@@ -37,6 +37,7 @@ function PaymentMethodPicker({
   baselineRef,
   persistSelection = true,
   frequency = false,
+  periodOptions,
 }) {
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState(null);
@@ -50,8 +51,8 @@ function PaymentMethodPicker({
   const historyUrlRef = useRef('');
   const onOpenChangeRef = useRef(onOpenChange);
   const reduceMotion = useReducedMotion();
-  const options = frequency ? REPEAT_OPTIONS : PAYMENT_METHODS;
-  const label = frequency ? 'Repeat' : 'Payment method';
+  const options = periodOptions ?? (frequency ? REPEAT_OPTIONS : PAYMENT_METHODS);
+  const label = periodOptions ? 'Spending period' : frequency ? 'Repeat' : 'Payment method';
 
   useEffect(() => {
     onOpenChangeRef.current = onOpenChange;
@@ -81,6 +82,7 @@ function PaymentMethodPicker({
   }, [options, setOpenState, value]);
 
   function chooseMethod(methodId) {
+    clearTimeout(closeTimerRef.current);
     if (methodId !== value) {
       onChange(methodId);
       if (persistSelection) {
@@ -91,7 +93,7 @@ function PaymentMethodPicker({
         }
       }
       vibrate(8);
-      if (triggerRef.current) {
+      if (!periodOptions && triggerRef.current) {
         animate(triggerRef.current, { scale: [1, 1.06, 1] }, { duration: 0.24, ease: 'easeOut' });
       }
     }
@@ -120,7 +122,7 @@ function PaymentMethodPicker({
       const width = menu.offsetWidth;
       const height = menu.offsetHeight;
       const centerX = triggerRect.left + triggerRect.width / 2;
-      const left = Math.max(minLeft, Math.min(maxRight - width, (frequency ? triggerRect.right - width : centerX - width / 2)));
+      const left = Math.max(minLeft, Math.min(maxRight - width, (frequency || periodOptions ? triggerRect.right - width : centerX - width / 2)));
       let top = triggerRect.bottom + 8;
       let originY = 'top';
 
@@ -145,13 +147,14 @@ function PaymentMethodPicker({
       window.visualViewport?.removeEventListener('resize', positionMenu);
       window.visualViewport?.removeEventListener('scroll', positionMenu);
     };
-  }, [frequency, open]);
+  }, [frequency, open, periodOptions]);
 
   useEffect(() => {
     if (!open) return undefined;
 
     const onOutsidePointerDown = (event) => {
       if (menuRef.current?.contains(event.target) || triggerRef.current?.contains(event.target)) return;
+      if (periodOptions) event.stopPropagation();
       closeMenu();
     };
     const onPopState = (event) => {
@@ -183,7 +186,7 @@ function PaymentMethodPicker({
         window.history.back();
       }
     };
-  }, [open, closeMenu]);
+  }, [open, closeMenu, periodOptions]);
 
   useEffect(() => () => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -193,10 +196,10 @@ function PaymentMethodPicker({
     <>
       <motion.button
         ref={triggerRef}
-        className={`${frequency ? 'add-repeat-value' : 'add-payment-trigger'}${open ? ' open' : ''}`}
+        className={`${periodOptions ? 'home-period' : frequency ? 'add-repeat-value' : 'add-payment-trigger'}${open ? ' open' : ''}`}
         type="button"
-        aria-label={label}
-        aria-haspopup="menu"
+        aria-label={periodOptions ? label + ': ' + options.find(item => item.id === value)?.label : label}
+        aria-haspopup={periodOptions ? 'listbox' : 'menu'}
         aria-expanded={open}
         disabled={disabled}
         onPointerDown={(event) => event.preventDefault()}
@@ -211,7 +214,22 @@ function PaymentMethodPicker({
           }
         }}
       >
-        {frequency ? (
+        {periodOptions ? (
+          <>
+            <span className="home-period-label">
+              <AnimatePresence initial={false}>
+                <motion.span key={value} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                  {options.find(option => option.id === value)?.label}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+            <motion.svg viewBox="0 0 16 16" aria-hidden="true" initial={false}
+              animate={{ rotate: open && !reduceMotion ? 180 : 0 }} transition={PILL_SPRING}>
+              <path d="m4 6 4 4 4-4" />
+            </motion.svg>
+          </>
+        ) : frequency ? (
           <>
             {options.find((option) => option.id === value)?.label}
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
@@ -224,7 +242,7 @@ function PaymentMethodPicker({
           </svg>
         )}
       </motion.button>
-      {!frequency && (
+      {!frequency && !periodOptions && (
         <span className="add-payment-label">
           {SHOW_METHOD_LABEL && getPaymentMethod(value)?.label}
           <span ref={baselineRef} className="add-baseline-marker" aria-hidden="true" />
@@ -236,8 +254,8 @@ function PaymentMethodPicker({
             <motion.div
               ref={menuRef}
               key="payment-method-menu"
-              className={frequency ? "add-payment-menu add-repeat-options" : "add-payment-menu"}
-              role="menu"
+              className={periodOptions ? "add-payment-menu home-period-menu" : frequency ? "add-payment-menu add-repeat-options" : "add-payment-menu"}
+              role={periodOptions ? "listbox" : "menu"}
               aria-label={label}
               style={{
                 position: 'fixed',
@@ -250,7 +268,7 @@ function PaymentMethodPicker({
               animate={{ opacity: 1, scale: 1 }}
               exit={reduceMotion
                 ? { opacity: 0, transition: { duration: 0.12 } }
-                : { opacity: 0, scale: 0.92, transition: { duration: 0.15, ease: 'easeIn' } }}
+                : { opacity: 0, scale: 0.92, transition: periodOptions ? PILL_SPRING : { duration: 0.15, ease: 'easeIn' } }}
               transition={reduceMotion ? { duration: 0.12 } : PILL_SPRING}
               onPointerDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
@@ -271,8 +289,9 @@ function PaymentMethodPicker({
                   ref={(element) => { itemRefs.current[index] = element; }}
                   className={`add-payment-option${value === method.id ? ' selected' : ''}`}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={value === method.id}
+                  role={periodOptions ? 'option' : 'menuitemradio'}
+                  aria-selected={periodOptions ? value === method.id : undefined}
+                  aria-checked={periodOptions ? undefined : value === method.id}
                   data-payment-index={index}
                   tabIndex={activeIndex === index ? 0 : -1}
                   initial={{ opacity: 0 }}
@@ -281,7 +300,7 @@ function PaymentMethodPicker({
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => chooseMethod(method.id)}
                 >
-                  {!frequency && <PaymentMethodIcon methodId={method.id} className="add-payment-option-icon" />}
+                  {!frequency && !periodOptions && <PaymentMethodIcon methodId={method.id} className="add-payment-option-icon" />}
                   <span>{method.label}</span>
                   {value === method.id && (
                     <svg className="add-payment-check" viewBox="0 0 16 16" fill="none"

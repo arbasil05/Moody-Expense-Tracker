@@ -462,6 +462,7 @@ export function Analytics({ preview = false }) {
           <motion.div
             className="analytics-range-track"
             {...thumb.trackProps}
+            initial={false}
             aria-hidden="true"
           >
             <AnimatedPillFill key={range} className="analytics-range-pill" />

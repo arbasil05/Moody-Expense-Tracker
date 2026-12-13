@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { login as loginRequest, getCurrentUser } from '../services/authService.js';
+import { login as loginRequest, logout as logoutRequest, getCurrentUser } from '../services/authService.js';
 import { readSnapshotAccount, setSnapshotAccount } from '../core/snapshot.js';
 
 const AuthContext = createContext(null);
@@ -38,9 +38,14 @@ export function AuthProvider({ children }) {
         });
     }
     restore();
+    function expireSession() {
+      updateUser(null);
+    }
+    window.addEventListener('expense:session-expired', expireSession);
     window.addEventListener('online', restore);
     return () => {
       active = false;
+      window.removeEventListener('expense:session-expired', expireSession);
       window.removeEventListener('online', restore);
     };
   }, [updateUser]);
@@ -55,7 +60,8 @@ export function AuthProvider({ children }) {
     updateUser(authenticatedUser);
   }, [updateUser]);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    await logoutRequest();
     updateUser(null);
   }, [updateUser]);
 

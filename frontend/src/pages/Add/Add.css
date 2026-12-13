@@ -212,6 +212,13 @@
   line-height: 0;
 }
 
+/* Extend the wallet button over the adjacent payment label. */
+.add-payment-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
 .add-payment-trigger svg {
   display: block;
   width: 21px;

@@ -5,7 +5,7 @@ import { AppError } from './authService.js';
 
 const getTimezone = () => process.env.REPORTING_TIMEZONE || 'Asia/Kolkata';
 
-function resolveMonthStart(value, now) {
+function parseInstant(value, now) {
   const parts = typeof value === 'string' &&
     /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (parts) {
@@ -16,7 +16,39 @@ function resolveMonthStart(value, now) {
         date.getTime() >= Date.UTC(2000, 0, 1) &&
         date.getTime() <= now.getTime() + 86_400_000) return date;
   }
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  return null;
+}
+
+function resolveMonthStart(value, now) {
+  return parseInstant(value, now) ?? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+}
+
+function periodSums(raw, now) {
+  if (typeof raw !== 'string') return {};
+  let periods;
+  try {
+    periods = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!Array.isArray(periods)) return {};
+  const sums = Object.create(null);
+  for (const period of periods.slice(0, 6)) {
+    if (typeof period?.key !== 'string' || !/^[a-z0-9_]{1,20}$/.test(period.key)) continue;
+    const { key, from, to } = period;
+    const start = parseInstant(from, now);
+    const end = parseInstant(to, now);
+    // A null lower bound includes history older than the earliest valid input date.
+    if ((from !== null && !start) || (to !== undefined && !end) || (start && end && start >= end)) continue;
+    const conditions = [
+      { $eq: ['$type', 'expense'] },
+      { $ne: [{ $ifNull: ['$isInitial', false] }, true] },
+      end ? { $lt: ['$date', end] } : { $lte: ['$date', now] },
+    ];
+    if (start) conditions.push({ $gte: ['$date', start] });
+    sums[key] = { $sum: { $cond: [{ $and: conditions }, '$amount', 0] } };
+  }
+  return sums;
 }
 
 function toObjectId(id) {
@@ -97,6 +129,8 @@ export async function getOverview(userId, query) {
     throw new AppError(400, 'Invalid timeZone');
   }
   const monthStart = resolveMonthStart(query.monthStart, now);
+  const sums = periodSums(query.periods, now);
+  const keys = Object.keys(sums);
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -192,6 +226,7 @@ export async function getOverview(userId, query) {
         _id: null,
         net: { $sum: { $cond: [{ $eq: ['$type', 'income'] }, '$amount', { $multiply: ['$amount', -1] }] } },
         count: { $sum: 1 },
+        ...Object.fromEntries(keys.map(key => [`period_${key}`, sums[key]])),
       } },
     ]),
     Transaction.aggregate([
@@ -219,6 +254,7 @@ export async function getOverview(userId, query) {
     inHand: allTime[0]?.net ?? 0,
     incomeThisMonth: monthResult[0]?.income ?? 0,
     spentThisMonth: monthResult[0]?.spent ?? 0,
+    spentByPeriod: Object.fromEntries(keys.map(key => [key, allTime[0]?.[`period_${key}`] ?? 0])),
     hasTransactions: (allTime[0]?.count ?? 0) > 0,
     netBalance: current.netBalance,
     transactionCount: current.transactionCount,
