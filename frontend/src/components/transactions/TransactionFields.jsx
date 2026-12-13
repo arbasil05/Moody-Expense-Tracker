@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, animate, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { normalizeAmount } from '../../ui/amountInput.js';
 import { getCategoriesByType } from '../../ui/categories.js';
@@ -7,7 +7,7 @@ import { PAYMENT_METHODS, getPaymentMethod } from '../../ui/paymentMethods.js';
 import { PILL_SPRING } from '../../ui/animationSprings.js';
 import { vibrate } from '../../ui/haptics.js';
 import { PaymentMethodIcon } from '../ui/PaymentMethodIcon.jsx';
-import { AnimatedPillFill, AnimatedSegmentedControl } from '../ui/AnimatedSegmentedControl.jsx';
+import { AnimatedSegmentedControl } from '../ui/AnimatedSegmentedControl.jsx';
 
 const SHOW_METHOD_LABEL = true;
 const REPEAT_OPTIONS = [
@@ -465,103 +465,140 @@ export function TransactionCategoryChips({
   isAnimatingRef,
   movedRef,
 }) {
-  const groupId = useId();
   const reduceMotion = useReducedMotion();
   const rowRef = useRef(null);
   const axisRef = useRef(null);
+  const scrollAnimation = useRef(null);
+  const previousType = useRef(null);
   const chips = getCategoriesByType(type);
+  const position = useMotionValue(0);
+  const width = useMotionValue(0);
+  const period = useMotionValue(1);
+  // Keep all three copies in sync, including across the Other / Food boundary.
+  const x = useTransform(() => {
+    const size = period.get();
+    return ((position.get() % size) + size) % size;
+  });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const row = rowRef.current;
-    if (row) row.scrollLeft = row.scrollWidth / 3;
-  }, [type]);
-
-  useEffect(() => {
-    const row = rowRef.current;
-    const selected = row.querySelectorAll('[aria-pressed="true"]');
-    const bounds = row.getBoundingClientRect();
-    for (const chip of selected) {
+    const group = row.children[1];
+    function align(immediate) {
+      const bounds = row.getBoundingClientRect();
+      const set = group.getBoundingClientRect();
+      const chip = group.querySelector('[aria-pressed="true"]');
+      if (!chip || !set.width) return;
       const rect = chip.getBoundingClientRect();
-      if (rect.right > bounds.left && rect.left < bounds.right) return;
+      const size = set.width;
+      const left = rect.left - set.left;
+      const current = position.get();
+      period.set(size);
+      scrollAnimation.current?.stop();
+      if (previousType.current !== type) row.scrollLeft = size;
+      previousType.current = type;
+      const center = row.scrollLeft + bounds.width / 2;
+      const visibleCopy = (start, w) => start + Math.round((center - start - w / 2) / size) * size;
+      const origin = visibleCopy(current, width.get());
+      const destination = visibleCopy(left, rect.width);
+      const nearest = destination - row.scrollLeft;
+      const delta = nearest < 0 ? nearest : Math.max(0, nearest + rect.width - bounds.width);
+      if (immediate || reduceMotion) {
+        position.jump(left);
+        width.jump(rect.width);
+      } else {
+        const target = current + destination - origin;
+        animate(position, target, PILL_SPRING);
+        animate(width, rect.width, PILL_SPRING);
+      }
+
+      if (Math.abs(delta) < 1) return;
+      if (immediate || reduceMotion) row.scrollLeft += delta;
+      else {
+        const start = row.scrollLeft;
+        scrollAnimation.current = animate(start, start + delta, {
+          duration: 0.24, ease: [0.22, 1, 0.36, 1],
+          onUpdate: value => { row.scrollLeft = value; },
+        });
+      }
     }
-    // A note can suggest a category outside the visible part of the looping row.
-    if (selected[1]) {
-      row.scrollLeft += selected[1].getBoundingClientRect().left - bounds.left;
-    }
-  }, [categoryId]);
+
+    align(previousType.current !== type);
+    let rowWidth = row.clientWidth;
+    const resize = () => {
+      if (rowWidth === row.clientWidth && period.get() === group.getBoundingClientRect().width) return;
+      rowWidth = row.clientWidth;
+      align(true);
+    };
+    window.addEventListener('resize', resize);
+    return () => {
+      window.removeEventListener('resize', resize);
+      scrollAnimation.current?.stop();
+    };
+  }, [type, categoryId, reduceMotion, period, position, width]);
 
   return (
-    <LayoutGroup id={groupId}>
-      <motion.div
-        ref={(element) => {
-          rowRef.current = element;
-          if (containerRef) containerRef.current = element;
-        }}
-        className="add-categories"
-        role="group"
-        aria-label="Category"
-        layoutScroll
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          axisRef.current = null;
-        }}
-        onPan={(event, info) => {
-          if (isAnimatingRef?.current) return;
-          if (!axisRef.current && Math.hypot(info.offset.x, info.offset.y) > 8) {
-            axisRef.current = Math.abs(info.offset.x) > Math.abs(info.offset.y)
-              ? 'horizontal' : 'vertical';
-          }
-          if (axisRef.current === 'horizontal') {
-            if (movedRef) movedRef.current = true;
-            rowRef.current.scrollLeft -= info.delta.x;
-          } else if (axisRef.current === 'vertical') {
-            gestureProps?.onPan?.(event, info);
-          }
-        }}
-        onPanEnd={(event, info) => {
-          if (axisRef.current === 'vertical') gestureProps?.onPanEnd?.(event, info);
-        }}
-        onWheel={(event) => {
-          rowRef.current.scrollLeft += event.deltaX || event.deltaY;
-        }}
-        onScroll={(event) => {
-          const row = event.currentTarget;
-          const period = row.scrollWidth / 3;
-          if (row.scrollLeft < period / 2) row.scrollLeft += period;
-          else if (row.scrollLeft > period * 1.5) row.scrollLeft -= period;
-        }}
-      >
-        {[0, 1, 2].map((copy) => (
-          <div className="add-category-set" key={copy} aria-hidden={copy !== 1 ? true : undefined}>
-            {chips.map((category) => (
-              <button
-                className={categoryId === category.id ? 'selected' : ''}
-                key={category.id}
-                onClick={() => {
-                  if (disabled) return;
-                  onChange(category.id);
-                }}
-                disabled={disabled}
-                tabIndex={copy === 1 ? 0 : -1}
-                aria-pressed={categoryId === category.id}
-                type="button"
-              >
-                {categoryId === category.id && (
-                  <motion.span
-                    className="add-category-pill"
-                    layoutId={`category-pill-${copy}`}
-                    transition={{ layout: reduceMotion ? { duration: 0 } : PILL_SPRING }}
-                  >
-                    <AnimatedPillFill key={category.id} className="add-category-fill" />
-                  </motion.span>
-                )}
-                <span className="add-category-label">{category.label}</span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </motion.div>
-    </LayoutGroup>
+    <motion.div
+      ref={(element) => {
+        rowRef.current = element;
+        if (containerRef) containerRef.current = element;
+      }}
+      className="add-categories"
+      role="group"
+      aria-label="Category"
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        scrollAnimation.current?.stop();
+        axisRef.current = null;
+      }}
+      onPan={(event, info) => {
+        if (isAnimatingRef?.current) return;
+        if (!axisRef.current && Math.hypot(info.offset.x, info.offset.y) > 8) {
+          axisRef.current = Math.abs(info.offset.x) > Math.abs(info.offset.y)
+            ? 'horizontal' : 'vertical';
+        }
+        if (axisRef.current === 'horizontal') {
+          if (movedRef) movedRef.current = true;
+          rowRef.current.scrollLeft -= info.delta.x;
+        } else if (axisRef.current === 'vertical') {
+          gestureProps?.onPan?.(event, info);
+        }
+      }}
+      onPanEnd={(event, info) => {
+        if (axisRef.current === 'vertical') gestureProps?.onPanEnd?.(event, info);
+      }}
+      onWheel={(event) => {
+        scrollAnimation.current?.stop();
+        rowRef.current.scrollLeft += event.deltaX || event.deltaY;
+      }}
+      onScroll={(event) => {
+        const row = event.currentTarget;
+        const size = period.get();
+        if (row.scrollLeft < size / 2) row.scrollLeft += size;
+        else if (row.scrollLeft > size * 1.5) row.scrollLeft -= size;
+      }}
+    >
+      {[0, 1, 2].map((copy) => (
+        <div className="add-category-set" key={copy} aria-hidden={copy !== 1 ? true : undefined}>
+          <motion.span className="add-category-pill" aria-hidden="true" style={{ x, width }} />
+          {chips.map((category) => (
+            <button
+              className={categoryId === category.id ? 'selected' : ''}
+              key={category.id}
+              onClick={() => {
+                if (disabled) return;
+                onChange(category.id);
+              }}
+              disabled={disabled}
+              tabIndex={copy === 1 ? 0 : -1}
+              aria-pressed={categoryId === category.id}
+              type="button"
+            >
+              <span className="add-category-label">{category.label}</span>
+            </button>
+          ))}
+        </div>
+      ))}
+    </motion.div>
   );
 }
 

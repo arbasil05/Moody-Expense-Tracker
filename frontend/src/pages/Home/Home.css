@@ -11,6 +11,13 @@
   box-sizing: border-box;
 }
 
+.home-shell.is-overdrawn {
+  background:
+    radial-gradient(ellipse closest-side at center, transparent 55%, #11111180),
+    radial-gradient(ellipse at center, #383838, transparent 65%),
+    #232323;
+}
+
 .home-mood-glow,
 .home-mood-halo,
 .home-mood-drain,

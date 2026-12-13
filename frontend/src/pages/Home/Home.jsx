@@ -61,7 +61,8 @@ export function Home({ preview = false, textStyle }) {
     if (Object.hasOwn(MOODS, forced)) mood = forced;
     stress = params.get('stress') === '1';
   }
-  let moodCopy = pickMoodCopy(mood, totalSpent);
+  const overdrawn = balance < 0;
+  let moodCopy = pickMoodCopy(overdrawn ? 'overdrawn' : mood, totalSpent);
   if (import.meta.env.DEV && stress) {
     moodCopy = { ...moodCopy, top: 'This is a longer line to check that the amount stays put here' };
   }
@@ -181,12 +182,12 @@ export function Home({ preview = false, textStyle }) {
 
   return (
     <motion.div
-      className="home-shell"
+      className={overdrawn ? 'home-shell is-overdrawn' : 'home-shell'}
       data-motion-paused={!pageVisible}
       {...(preview ? {} : gestureProps)}
       onTap={preview ? undefined : cycleView}
     >
-      <AnimatePresence initial={false}>
+      {!overdrawn && <AnimatePresence initial={false}>
         <motion.div key={glowState || 'default'} className="home-mood-glow" aria-hidden="true"
           initial={{ opacity: animateMood ? 0 : 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={animateMood ? GLOW_TRANSITION : { duration: 0 }}
@@ -212,7 +213,7 @@ export function Home({ preview = false, textStyle }) {
             </div>
           )}
         </motion.div>
-      </AnimatePresence>
+      </AnimatePresence>}
       <motion.main className="home-main" style={contentStyle}>
         <div className="home-content">
           <DashboardHeader now={now} period={period} onChange={selectPeriod} onOpenChange={setMenuOpen} preview={preview} />

@@ -1,6 +1,10 @@
 import { MAX_LINE_CHARS, MAX_SPENT_LINE_CHARS } from './moodConfig.js';
 
 const lines = {
+  overdrawn: [
+    'RIP, dear wallet.', 'The budget flatlined.', 'In memory of your balance.',
+    'A moment for the wallet.', 'Here lies the budget.',
+  ],
   untouched: [
     'Nothing yet. Suspicious.', 'A spotless start. So far.', 'Wallet untouched. Show-off.',
     'Zero damage. For now.', "Clean slate. Don't ruin it.", 'Suspiciously quiet today.',
@@ -44,6 +48,7 @@ const lines = {
 };
 
 const spentLines = {
+  overdrawn: ['gone too soon.', 'laid to rest.', 'dearly departed.', 'spent to the end.'],
   untouched: ['spent: nothing.', 'zero. suspicious.', 'untouched.', 'not a paisa.', 'spent: allegedly.'],
   smug: ['spent. tastefully.', 'spent. gracefully.', 'a rounding error.', 'spent. on purpose.', 'spent. barely.', 'spent. wisely.'],
   fine: ['spent. normally.', 'spent. as you do.', 'spent. no drama.', 'spent. reasonably.', 'spent. calmly.'],
